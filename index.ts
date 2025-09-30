@@ -1,18 +1,20 @@
-import { createOpencodeClient, createOpencodeServer } from "@opencode-ai/sdk"
+#!/usr/bin/env bun
+import yargs from "yargs";
+import { hideBin } from "yargs/helpers";
+import { JiraAuthCommand } from "./src/cli/jira.ts";
 
-const client = createOpencodeClient({
-  baseUrl: "http://localhost:4096",
-  responseStyle: "data",
-})
+// Define the CLI with yargs
+let cli = yargs(hideBin(process.argv))
+  .scriptName("synapse")
+  .usage("Usage: $0 <command> [options]")
+  .demandCommand(1, "You need at least one command before moving on")
+  .help("h")
+  .alias("h", "help")
+  .version("1.0.0")
+  .strict();
 
-const server = await createOpencodeServer({
-  hostname: "127.0.0.1",
-  port: 4096,
-})
+// Register commands
+cli = cli.command(JiraAuthCommand);
 
-const projects = await client.project.list()
-console.log(projects)
-// Get current project
-const currentProject = await client.project.current()
-
-server.close()
+// Parse and execute
+cli.parse();

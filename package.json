@@ -2,8 +2,12 @@
   "name": "synapse",
   "module": "index.ts",
   "type": "module",
+  "bin": {
+    "synapse": "./index.ts"
+  },
   "scripts": {
     "start": "bun run src/index.ts",
+    "cli": "bun run index.ts",
     "lint": "oxlint",
     "lint:fix": "oxlint --fix",
     "format": "bun format"
@@ -22,6 +26,7 @@
     "@opencode-ai/sdk": "^0.12.1",
     "@opentui/core": "^0.1.25",
     "jira.js": "^5.2.2",
+    "xdg-basedir": "^5.1.0",
     "yargs": "^18.0.0"
   },
   "packageManager": "yarn@1.22.22+sha512.a6b2f7906b721bba3d67d4aff083df04dad64c399707841b7acf00f6b133b7ac24255f2652fa22ae3534329dc6180534e98d17432037ff6fd140556e2bb3137e"
