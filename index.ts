@@ -1,7 +1,7 @@
 #!/usr/bin/env bun
 import yargs from "yargs";
 import { hideBin } from "yargs/helpers";
-import { JiraAuthCommand } from "./src/cli/jira.ts";
+import { JiraCommand } from "./src/cli/jira.ts";
 
 // Define the CLI with yargs
 let cli = yargs(hideBin(process.argv))
@@ -14,7 +14,7 @@ let cli = yargs(hideBin(process.argv))
   .strict();
 
 // Register commands
-cli = cli.command(JiraAuthCommand);
+cli = cli.command(JiraCommand);
 
 // Parse and execute
 cli.parse();
