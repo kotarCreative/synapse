@@ -21,3 +21,6 @@ export type ToolReturn<T> = T extends Tool<any, infer TReturn> ? TReturn : never
 
 // Export Jira tools
 export { fetchJiraWorkitemTool, type FetchJiraWorkitemArgs } from "./jira-workitem.ts";
+
+// Export Git tools
+export { createWorkspaceTool, type CreateWorkspaceArgs, type WorkspaceResult } from "./create-workspace.ts";
