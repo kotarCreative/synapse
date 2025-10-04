@@ -5,24 +5,24 @@ import { styledLog, styledSection, colors } from "./utils.ts";
 
 // Helper function to extract plain text from Jira description
 function formatDescription(description: any): string {
-  if (!description) return '';
+  if (!description) return "";
 
   // If it's already a string, return it
-  if (typeof description === 'string') return description;
+  if (typeof description === "string") return description;
 
   // If it's an object with content (Atlassian Document Format)
   if (description.content && Array.isArray(description.content)) {
     return description.content
       .map((block: any) => {
-        if (block.type === 'paragraph' && block.content) {
+        if (block.type === "paragraph" && block.content) {
           return block.content
-            .map((textBlock: any) => textBlock.text || '')
-            .join('');
+            .map((textBlock: any) => textBlock.text || "")
+            .join("");
         }
-        return '';
+        return "";
       })
       .filter((text: string) => text.trim())
-      .join('\n');
+      .join("\n");
   }
 
   // Fallback: try to get text property
@@ -274,9 +274,7 @@ export const JiraFetchWorkitemCommand = cmd({
 
       if (workitem.fields.description) {
         const descriptionText = formatDescription(workitem.fields.description);
-        console.log(
-          `${colors.primary}│${colors.reset} ${descriptionText}`
-        );
+        console.log(`${colors.primary}│${colors.reset} ${descriptionText}`);
       }
 
       process.exit(0);
@@ -284,5 +282,20 @@ export const JiraFetchWorkitemCommand = cmd({
       styledLog(`Failed to fetch workitem ${issueKey}: ${error}`, "error");
       process.exit(1);
     }
+  },
+});
+
+export const JiraFixWorkItemCommand = cmd({
+  command: "fix <issueKey>",
+  describe: "Create a fix for a Jira workitem by issue key",
+  builder: (yargs) =>
+    yargs.positional("issueKey", {
+      describe: "The Jira issue key (e.g., PROJ-123)",
+      type: "string",
+      demandOption: true,
+    }),
+  async handler(argv) {
+    const { issueKey } = argv;
+    styledSection(`Fixing Workitem ${issueKey}`);
   },
 });

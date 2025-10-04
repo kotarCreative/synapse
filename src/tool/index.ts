@@ -24,3 +24,4 @@ export { fetchJiraWorkitemTool, type FetchJiraWorkitemArgs } from "./jira-workit
 
 // Export Git tools
 export { createWorkspaceTool, type CreateWorkspaceArgs, type WorkspaceResult } from "./create-workspace.ts";
+export { removeWorkspaceTool, type RemoveWorkspaceArgs, type RemoveWorkspaceResult } from "./remove-workspace.ts";

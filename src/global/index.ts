@@ -1,5 +1,5 @@
 import fs from "fs/promises"
-import { xdgData, xdgCache, xdgConfig, xdgState } from "xdg-basedir"
+import { xdgData, xdgCache } from "xdg-basedir"
 import path from "path"
 
 const app = "synapse"
@@ -33,6 +33,8 @@ if (version !== CACHE_VERSION) {
     await Promise.all(
       contents.map((item) => fs.rm(path.join(Global.Path.cache, item), { recursive: true, force: true })),
     )
-  } catch (e) {}
+  } catch {
+    // Ignore errors when cleaning cache directory
+  }
   await Bun.file(path.join(Global.Path.cache, "version")).write(CACHE_VERSION)
 }

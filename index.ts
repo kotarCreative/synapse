@@ -2,6 +2,7 @@
 import yargs from "yargs";
 import { hideBin } from "yargs/helpers";
 import { JiraCommand } from "./src/cli/jira.ts";
+import { WorkspaceCommand } from "./src/cli/workspace.ts";
 
 // Define the CLI with yargs
 let cli = yargs(hideBin(process.argv))
@@ -14,7 +15,7 @@ let cli = yargs(hideBin(process.argv))
   .strict();
 
 // Register commands
-cli = cli.command(JiraCommand);
+cli = cli.command(JiraCommand).command(WorkspaceCommand);
 
 // Parse and execute
 cli.parse();
