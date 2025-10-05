@@ -4,22 +4,28 @@ This guide provides comprehensive information for Language Learning Models (LLMs
 
 ## Overview
 
-OpenCode provides SDKs in multiple languages to programmatically interact with AI agents for software development tasks. The SDKs are generated using Stainless and provide both client and server capabilities.
+OpenCode is an AI coding agent built for the terminal that provides SDKs to programmatically interact with AI agents for software development tasks. The SDK provides both client and server capabilities with type-safe APIs.
 
-**Available SDKs:**
+**Primary SDK:**
 
-- JavaScript/TypeScript (`@opencode-ai/sdk`)
-- Go (`github.com/sst/opencode-sdk-go`)
-- Python (`opencode-ai`) - _Generated but not shown in examples_
+- JavaScript/TypeScript (`@opencode-ai/sdk`) - Type-safe client for interacting with OpenCode server
+
+**Installation:**
+```bash
+npm install @opencode-ai/sdk
+```
+
+**Latest Version:** 0.14.x (actively maintained)
 
 ## Architecture
 
 OpenCode follows a client-server architecture where:
 
-- **Server**: Runs locally via `opencode serve` command or spawned programmatically
-- **Client**: Connects to server to interact with AI sessions, projects, and tools
-- **Sessions**: Isolated conversation contexts with AI agents
-- **Tools**: Extensible capabilities (file operations, shell commands, etc.)
+- **Server**: Runs locally via `opencode serve` command or spawned programmatically using `createOpencodeServer()`
+- **Client**: Type-safe client created with `createOpencodeClient()` to interact with AI sessions, projects, and tools
+- **Sessions**: Isolated conversation contexts with AI agents that can be created, managed, and deleted
+- **Agents**: Specialized AI agents (general, plan-generator, etc.) with different capabilities
+- **Tools**: Extensible capabilities including file operations, shell commands, search, and custom integrations
 
 ## JavaScript/TypeScript SDK
 
@@ -36,7 +42,7 @@ npm install @opencode-ai/sdk
 The SDK can spawn and manage OpenCode servers:
 
 ```typescript
-import { createOpencodeServer } from "@opencode-ai/sdk/server"
+import { createOpencodeServer } from "@opencode-ai/sdk"
 
 // Start a server programmatically
 const server = await createOpencodeServer({
@@ -45,6 +51,7 @@ const server = await createOpencodeServer({
   timeout: 5000,
   config: {
     // Optional config overrides
+    model: "anthropic/claude-3-5-sonnet-20241022",
   },
 })
 
@@ -54,35 +61,49 @@ console.log(`Server running at: ${server.url}`)
 server.close()
 ```
 
-#### 2. TUI (Terminal UI) Integration
+**Server Configuration Options:**
+- `hostname`: Server hostname (default: "127.0.0.1")
+- `port`: Server port (default: 4096)
+- `signal`: AbortSignal for cancellation
+- `timeout`: Timeout in ms for server start (default: 5000)
+- `config`: Runtime configuration object that overrides `opencode.json`
+
+#### 2. Client Creation
+
+Create a type-safe client to interact with the OpenCode server:
 
 ```typescript
-import { createOpencodeTui } from "@opencode-ai/sdk/server"
-
-const tui = createOpencodeTui({
-  project: "/path/to/project",
-  model: "claude-3-5-sonnet-20241022",
-  session: "session-id",
-  agent: "general",
-})
-
-// Cleanup
-tui.close()
-```
-
-#### 3. Client Operations
-
-```typescript
-import { createOpencodeClient } from "@opencode-ai/sdk/client"
+import { createOpencodeClient } from "@opencode-ai/sdk"
 
 const client = createOpencodeClient({
   baseUrl: "http://localhost:4096",
+  responseStyle: "data", // or "fields"
 })
 
-// Core operations
+// Client configuration options:
+// - baseUrl: URL of the server (default: "http://localhost:4096")
+// - fetch: Custom fetch implementation (default: globalThis.fetch)
+// - parseAs: Response parsing method (default: "auto")
+// - responseStyle: Return style "data" or "fields" (default: "fields")
+// - throwOnError: Throw errors instead of return (default: false)
+```
+
+#### 3. Core Operations
+
+```typescript
+// Project operations
 const projects = await client.project.list()
 const currentProject = await client.project.current()
+
+// Configuration
 const config = await client.config.get()
+const { providers, default: defaults } = await client.config.providers()
+
+// Path information
+const pathInfo = await client.path.get()
+
+// Available agents
+const agents = await client.app.agents()
 ```
 
 ### Session Management
@@ -93,16 +114,20 @@ Sessions are the primary way to interact with AI agents:
 // Create a new session
 const session = await client.session.create({
   body: {
-    name: "My AI Session",
-    agent: "general",
-    model: "claude-3-5-sonnet-20241022",
+    title: "My AI Session", // Note: use 'title' not 'name'
+    agent: "general", // Available agents: general, plan-generator, etc.
   },
 })
 
-// Send a prompt with mixed content
+// Send a prompt with model specification and mixed content
 await client.session.prompt({
-  path: { id: session.data.id },
+  path: { id: session.id },
   body: {
+    model: {
+      providerID: "anthropic", // or "openai", "github-copilot", etc.
+      modelID: "claude-3-5-sonnet-20241022",
+    },
+    agent: "general", // Can specify agent per prompt
     parts: [
       {
         type: "file",
@@ -119,67 +144,99 @@ await client.session.prompt({
 
 // List messages in session
 const messages = await client.session.messages({
-  path: { id: session.data.id },
+  path: { id: session.id },
 })
 
 // Get session details
 const sessionDetails = await client.session.get({
-  path: { id: session.data.id },
+  path: { id: session.id },
 })
+
+// Additional session operations
+await client.session.delete({ path: { id: session.id } })
+await client.session.abort({ path: { id: session.id } }) // Abort running operations
+await client.session.share({ path: { id: session.id } }) // Share session
+await client.session.unshare({ path: { id: session.id } }) // Unshare session
 ```
 
 ### File Operations
 
 ```typescript
-// List files in directory
-const files = await client.file.list({
-  query: { path: "/path/to/directory" },
-})
-
 // Read file contents
 const content = await client.file.read({
   query: { path: "/path/to/file.txt" },
 })
+// Returns: { type: "raw" | "patch", content: string }
 
-// Get file status
-const status = await client.file.status()
+// Get status for tracked files
+const status = await client.file.status({ query: { path: "/specific/path" } })
+// Returns: File[] with status information
 ```
 
 ### Search and Discovery
 
 ```typescript
-// Search for text in files
+// Search for text in files using regex patterns
 const textResults = await client.find.text({
   query: {
-    query: "function.*export",
-    include: "*.ts,*.js",
+    pattern: "function.*export", // Regex pattern
+    include: "*.ts,*.js", // Optional file filter
   },
 })
+// Returns: Array of match objects with path, lines, line_number, absolute_offset, submatches
 
-// Find files by name
+// Find files by name pattern
 const fileResults = await client.find.files({
   query: {
-    query: "test",
-    type: "file",
+    query: "*.ts", // File pattern or name
   },
 })
+// Returns: string[] (array of file paths)
 
 // Find symbols in workspace
 const symbols = await client.find.symbols({
   query: { query: "MyClass" },
 })
+// Returns: Symbol[] with symbol information
+```
+
+### TUI (Terminal UI) Control
+
+```typescript
+// Control the Terminal UI programmatically
+await client.tui.appendPrompt({ body: { text: "Add this to prompt" } })
+await client.tui.submitPrompt()
+await client.tui.clearPrompt()
+await client.tui.executeCommand({ body: { command: "/help" } })
+await client.tui.showToast({ body: { message: "Task completed", variant: "success" } })
+
+// Open UI dialogs
+await client.tui.openHelp()
+await client.tui.openSessions()
+await client.tui.openThemes()
+await client.tui.openModels()
 ```
 
 ### Event Streaming
 
 ```typescript
-// Subscribe to real-time events
+// Subscribe to real-time server-sent events
 const events = await client.event.subscribe()
 
-// Handle server-sent events
-for await (const event of events) {
-  console.log("Event:", event)
+// Handle streaming events
+for await (const event of events.stream) {
+  console.log("Event:", event.type, event.properties)
 }
+```
+
+### Authentication
+
+```typescript
+// Set provider credentials programmatically
+await client.auth.set({
+  path: { id: "anthropic" }, // or "openai", "github-copilot", etc.
+  body: { type: "api", key: "your-api-key" },
+})
 ```
 
 ### Batch Processing Example
@@ -187,19 +244,31 @@ for await (const event of events) {
 ```typescript
 import { createOpencodeServer, createOpencodeClient } from "@opencode-ai/sdk"
 
-const server = await createOpencodeServer()
-const client = createOpencodeClient({ baseUrl: server.url })
+const server = await createOpencodeServer({
+  hostname: "127.0.0.1",
+  port: 4096,
+})
+const client = createOpencodeClient({ 
+  baseUrl: server.url,
+  responseStyle: "data" 
+})
 
 // Process multiple files
-const files = await Array.fromAsync(new Bun.Glob("src/**/*.ts").scan())
+const files = await client.find.files({ query: { query: "src/**/*.ts" } })
 
 await Promise.all(
   files.map(async (file) => {
-    const session = await client.session.create()
+    const session = await client.session.create({
+      body: { title: `Test generation for ${file}` }
+    })
 
-    await client.session.prompt({
-      path: { id: session.data.id },
+    await client.session.promise({
+      path: { id: session.id },
       body: {
+        model: {
+          providerID: "anthropic",
+          modelID: "claude-3-5-sonnet-20241022"
+        },
         parts: [
           {
             type: "file",
@@ -219,133 +288,142 @@ await Promise.all(
 server.close()
 ```
 
-## Go SDK
+### Real-World Integration Example
 
-### Installation
+```typescript
+// Example: JIRA workitem processing
+import { createOpencodeServer, createOpencodeClient, type Session } from "@opencode-ai/sdk"
 
-```go
-go get github.com/sst/opencode-sdk-go
-```
+async function processJiraIssue(issueKey: string, issueData: any) {
+  const server = await createOpencodeServer({ hostname: "127.0.0.1", port: 4096 })
+  const client = createOpencodeClient({
+    baseUrl: server.url,
+    responseStyle: "data",
+  })
 
-### Basic Usage
+  try {
+    // Create session for fix plan generation
+    const session = await client.session.create({
+      body: {
+        title: `Fix Plan for ${issueKey}`,
+      },
+    }) as unknown as Session
 
-```go
-package main
+    const issuePrompt = `
+    Create a fix plan using the following details:
+    **Details**
+    Summary: ${issueData.summary}
+    Description: ${issueData.description}
+    IssueType: ${issueData.issueType}
+    `
 
-import (
-    "context"
-    "fmt"
-    "github.com/sst/opencode-sdk-go"
-)
-
-func main() {
-    client := opencode.NewClient()
-
-    // List sessions
-    sessions, err := client.Session.List(context.TODO(), opencode.SessionListParams{})
-    if err != nil {
-        panic(err.Error())
-    }
-    fmt.Printf("%+v\n", sessions)
-}
-```
-
-### Field Types and Parameter Handling
-
-Go SDK uses generic Field types to distinguish zero values from null/omitted fields:
-
-```go
-// Using helper functions for field construction
-params := opencode.SessionCreateParams{
-    Name: opencode.F("My Session"),
-    Agent: opencode.F("general"),
-
-    // Explicitly send null
-    Description: opencode.Null[string](),
-
-    // Complex nested objects
-    Config: opencode.F(opencode.SessionConfig{
-        Model: opencode.F("claude-3-5-sonnet-20241022"),
-        MaxTokens: opencode.Int(4096),
-    }),
-}
-```
-
-### Error Handling
-
-```go
-sessions, err := client.Session.List(context.TODO(), opencode.SessionListParams{})
-if err != nil {
-    var apierr *opencode.Error
-    if errors.As(err, &apierr) {
-        fmt.Printf("Status: %d\n", apierr.StatusCode)
-        fmt.Printf("Request: %s\n", apierr.DumpRequest(true))
-        fmt.Printf("Response: %s\n", apierr.DumpResponse(true))
-    }
-    return err
-}
-```
-
-### Request Options and Middleware
-
-```go
-// Client-level options
-client := opencode.NewClient(
-    option.WithHeader("X-Custom-Header", "value"),
-    option.WithMaxRetries(3),
-)
-
-// Request-level options
-sessions, err := client.Session.List(
-    context.TODO(),
-    opencode.SessionListParams{},
-    option.WithTimeout(30*time.Second),
-    option.WithHeader("X-Request-Header", "value"),
-)
-```
-
-### File Uploads
-
-```go
-// File upload example
-file, err := os.Open("document.pdf")
-if err != nil {
-    return err
-}
-defer file.Close()
-
-result, err := client.Session.Prompt(context.TODO(), opencode.SessionPromptParams{
-    ID: opencode.F("session-id"),
-    Parts: opencode.F([]opencode.Part{
-        {
-            Type: opencode.F("file"),
-            File: opencode.FileParam(file, "document.pdf", "application/pdf"),
+    // Generate fix plan using specialized agent
+    const response = await client.session.prompt({
+      path: { id: session.id },
+      body: {
+        agent: "plan-generator",
+        model: {
+          providerID: "github-copilot",
+          modelID: "claude-sonnet-4",
         },
-        {
-            Type: opencode.F("text"),
-            Text: opencode.F("Analyze this document"),
-        },
-    }),
-})
+        parts: [{ type: "text", text: issuePrompt }],
+      },
+    })
+
+    // Retrieve generated messages
+    const messages = await client.session.messages({
+      path: { id: session.id },
+    })
+
+    return { session, messages: messages.data }
+  } finally {
+    server.close()
+  }
+}
 ```
+
+## TypeScript Type Definitions
+
+The SDK includes comprehensive TypeScript definitions:
+
+```typescript
+import type { 
+  Session, 
+  Message, 
+  Part, 
+  TextPart,
+  FilePart,
+  Agent,
+  Config,
+  Project,
+  Symbol
+} from "@opencode-ai/sdk"
+
+// Session type
+interface Session {
+  id: string
+  title: string
+  agent?: string
+  shared: boolean
+  // ... other properties
+}
+
+// Message parts for rich content
+interface TextPart {
+  type: "text"
+  text: string
+}
+
+interface FilePart {
+  type: "file"
+  mime: string
+  url: string
+}
+
+// Agent configuration
+interface Agent {
+  id: string
+  name: string
+  description: string
+  // ... other properties
+}
+```
+
+All types are auto-generated from the server's OpenAPI specification and available in the [types file](https://github.com/sst/opencode/blob/dev/packages/sdk/js/src/gen/types.gen.ts).
 
 ## Common Patterns and Best Practices
 
 ### 1. Session Lifecycle Management
 
-**JavaScript:**
-
 ```typescript
+import { createOpencodeClient, type Session } from "@opencode-ai/sdk"
+
 class SessionManager {
-  private client: OpencodeClient
+  private client: ReturnType<typeof createOpencodeClient>
 
   constructor(baseUrl: string) {
-    this.client = createOpencodeClient({ baseUrl })
+    this.client = createOpencodeClient({ 
+      baseUrl,
+      responseStyle: "data"
+    })
   }
 
-  async createTaskSession(name: string, agent = "general") {
+  async createTaskSession(title: string, agent = "general"): Promise<Session> {
     return this.client.session.create({
-      body: { name, agent },
+      body: { title, agent },
+    }) as unknown as Session
+  }
+
+  async sendPrompt(sessionId: string, text: string, model = {
+    providerID: "anthropic",
+    modelID: "claude-3-5-sonnet-20241022"
+  }) {
+    return this.client.session.prompt({
+      path: { id: sessionId },
+      body: {
+        model,
+        parts: [{ type: "text", text }],
+      },
     })
   }
 
@@ -357,35 +435,14 @@ class SessionManager {
 }
 ```
 
-**Go:**
-
-```go
-type SessionManager struct {
-    client *opencode.Client
-}
-
-func NewSessionManager() *SessionManager {
-    return &SessionManager{
-        client: opencode.NewClient(),
-    }
-}
-
-func (s *SessionManager) CreateTaskSession(ctx context.Context, name, agent string) (*opencode.Session, error) {
-    return s.client.Session.Create(ctx, opencode.SessionCreateParams{
-        Name:  opencode.F(name),
-        Agent: opencode.F(agent),
-    })
-}
-```
-
 ### 2. Multi-part Messages
 
-Both SDKs support rich message composition:
-
-**JavaScript:**
+Rich message composition with mixed content types:
 
 ```typescript
-const parts = [
+import type { TextPart, FilePart } from "@opencode-ai/sdk"
+
+const parts: (TextPart | FilePart)[] = [
   { type: "text", text: "Please analyze these files:" },
   { type: "file", mime: "text/plain", url: "file:///src/main.ts" },
   { type: "file", mime: "text/plain", url: "file:///src/utils.ts" },
@@ -394,32 +451,56 @@ const parts = [
 
 await client.session.prompt({
   path: { id: sessionId },
-  body: { parts },
+  body: { 
+    model: {
+      providerID: "anthropic",
+      modelID: "claude-3-5-sonnet-20241022"
+    },
+    parts 
+  },
 })
 ```
 
 ### 3. Event-Driven Processing
 
-**JavaScript with Streaming:**
+Monitor real-time events from the OpenCode server:
 
 ```typescript
 async function monitorSession(sessionId: string) {
   const events = await client.event.subscribe()
 
-  for await (const event of events) {
-    if (event.type === "message" && event.sessionId === sessionId) {
-      console.log(`Session ${sessionId}: ${event.data}`)
+  for await (const event of events.stream) {
+    if (event.type === "session_message" && event.properties?.sessionId === sessionId) {
+      console.log(`Session ${sessionId}: ${event.properties.content}`)
     }
+  }
+}
+
+// Alternative: Process events with error handling
+async function robustEventMonitoring() {
+  try {
+    const events = await client.event.subscribe()
+    for await (const event of events.stream) {
+      console.log("Event received:", event.type, event.properties)
+    }
+  } catch (error) {
+    console.error("Event stream error:", error)
+    // Implement reconnection logic
   }
 }
 ```
 
 ### 4. Error Handling Strategies
 
-**JavaScript:**
+Robust error handling with retry logic:
 
 ```typescript
-async function robustSessionOperation(client: OpencodeClient, operation: () => Promise<any>) {
+import { createOpencodeClient } from "@opencode-ai/sdk"
+
+async function robustSessionOperation(
+  client: ReturnType<typeof createOpencodeClient>, 
+  operation: () => Promise<any>
+) {
   const maxRetries = 3
   let lastError: Error
 
@@ -428,38 +509,27 @@ async function robustSessionOperation(client: OpencodeClient, operation: () => P
       return await operation()
     } catch (error) {
       lastError = error as Error
+      console.warn(`Attempt ${i + 1} failed: ${lastError.message}`)
+      
       if (i < maxRetries - 1) {
-        await new Promise((resolve) => setTimeout(resolve, 1000 * (i + 1)))
+        const delay = 1000 * (i + 1) // Exponential backoff
+        await new Promise((resolve) => setTimeout(resolve, delay))
       }
     }
   }
 
-  throw lastError!
+  throw new Error(`Operation failed after ${maxRetries} retries: ${lastError!.message}`)
 }
-```
 
-**Go:**
-
-```go
-func robustSessionOperation(ctx context.Context, client *opencode.Client, op func() error) error {
-    maxRetries := 3
-
-    for i := 0; i < maxRetries; i++ {
-        err := op()
-        if err == nil {
-            return nil
-        }
-
-        var apiErr *opencode.Error
-        if errors.As(err, &apiErr) && apiErr.StatusCode >= 500 {
-            time.Sleep(time.Duration(i+1) * time.Second)
-            continue
-        }
-
-        return err
-    }
-
-    return fmt.Errorf("operation failed after %d retries", maxRetries)
+// Usage example
+async function safeSessionCreation() {
+  const client = createOpencodeClient({ baseUrl: "http://localhost:4096" })
+  
+  return robustSessionOperation(client, async () => {
+    return client.session.create({
+      body: { title: "Robust Session" }
+    })
+  })
 }
 ```
 
@@ -467,142 +537,272 @@ func robustSessionOperation(ctx context.Context, client *opencode.Client, op fun
 
 ### Core Resources
 
-- **Project**: Workspace and project management
-- **Session**: AI conversation contexts
-- **Config**: Runtime configuration
-- **Tool**: Available AI tools and capabilities
-- **Path**: Current working directory info
+| Resource | Methods | Description |
+|----------|---------|-------------|
+| **Project** | `list()`, `current()` | Workspace and project management |
+| **Session** | `create()`, `get()`, `list()`, `delete()`, `update()` | AI conversation contexts |
+| **Config** | `get()`, `providers()` | Runtime configuration and provider info |
+| **Path** | `get()` | Current working directory information |
+| **App** | `log()`, `agents()` | Application lifecycle and available agents |
 
-### File System
+### File System Operations
 
-- **File**: File operations (read, list, status)
-- **Find**: Search operations (text, files, symbols)
+| Resource | Methods | Description |
+|----------|---------|-------------|
+| **File** | `read()`, `status()` | File content reading and status tracking |
+| **Find** | `text()`, `files()`, `symbols()` | Search operations across the workspace |
 
-### AI Interaction
+### AI Interactions
 
-- **App**: Application lifecycle and agents
-- **Event**: Real-time event streaming
-- **Tui**: Terminal UI integration
+| Resource | Methods | Description |
+|----------|---------|-------------|
+| **Session** | `prompt()`, `command()`, `shell()` | Send AI prompts and execute commands |
+| **Session** | `messages()`, `message()` | Retrieve conversation history |
+| **Session** | `abort()`, `share()`, `unshare()` | Control session state and visibility |
+| **Session** | `revert()`, `unrevert()` | Undo/redo conversation operations |
 
-### Session Operations
+### UI Control
 
-- `create()` - Start new AI conversation
-- `prompt()` - Send message to AI
-- `messages()` - Retrieve conversation history
-- `abort()` - Stop running operations
-- `share()` / `unshare()` - Control session visibility
-- `revert()` / `unrevert()` - Undo/redo operations
+| Resource | Methods | Description |
+|----------|---------|-------------|
+| **TUI** | `appendPrompt()`, `submitPrompt()`, `clearPrompt()` | Control prompt input |
+| **TUI** | `openHelp()`, `openSessions()`, `openModels()` | Open UI dialogs |
+| **TUI** | `executeCommand()`, `showToast()` | Execute commands and show notifications |
+
+### Event Streaming
+
+| Resource | Methods | Description |
+|----------|---------|-------------|
+| **Event** | `subscribe()` | Real-time server-sent events stream |
+
+### Authentication
+
+| Resource | Methods | Description |
+|----------|---------|-------------|
+| **Auth** | `set()` | Configure provider API credentials |
 
 ## Configuration
 
 ### Environment Variables
 
-- `OPENCODE_BASE_URL` - Server endpoint (default: localhost)
-- `OPENCODE_CONFIG_CONTENT` - JSON config overrides
+- `OPENCODE_BASE_URL` - Server endpoint (default: "http://localhost:4096")
+- `OPENCODE_CONFIG_CONTENT` - JSON config overrides for server initialization
 
-### Common Configuration Options
+### Server Configuration
 
 ```typescript
-// JavaScript
-const config = {
-  model: "claude-3-5-sonnet-20241022",
-  agent: "general",
-  maxTokens: 4096,
-  temperature: 0.1,
-}
+import { createOpencodeServer } from "@opencode-ai/sdk"
 
-const server = await createOpencodeServer({ config })
+// Basic server configuration
+const server = await createOpencodeServer({
+  hostname: "127.0.0.1",
+  port: 4096,
+  timeout: 5000,
+  config: {
+    // Runtime configuration overrides
+    model: "anthropic/claude-3-5-sonnet-20241022",
+    agent: "general",
+    maxTokens: 4096,
+    temperature: 0.1,
+  },
+})
 ```
 
-```go
-// Go
-client := opencode.NewClient(
-    option.WithBaseURL("http://localhost:4096"),
-    option.WithMaxRetries(2),
-    option.WithRequestTimeout(30 * time.Second),
-)
+### Client Configuration
+
+```typescript
+import { createOpencodeClient } from "@opencode-ai/sdk"
+
+const client = createOpencodeClient({
+  baseUrl: "http://localhost:4096",
+  responseStyle: "data", // "data" | "fields"
+  throwOnError: false,
+  parseAs: "auto", // Response parsing method
+  fetch: globalThis.fetch, // Custom fetch implementation
+})
+```
+
+### Model and Provider Configuration
+
+```typescript
+// Configure providers programmatically
+await client.auth.set({
+  path: { id: "anthropic" },
+  body: { type: "api", key: process.env.ANTHROPIC_API_KEY },
+})
+
+await client.auth.set({
+  path: { id: "openai" },
+  body: { type: "api", key: process.env.OPENAI_API_KEY },
+})
+
+// Use different models per session
+const response = await client.session.prompt({
+  path: { id: sessionId },
+  body: {
+    model: {
+      providerID: "anthropic", // "openai", "github-copilot", etc.
+      modelID: "claude-3-5-sonnet-20241022",
+    },
+    parts: [{ type: "text", text: "Hello!" }],
+  },
+})
 ```
 
 ## Integration Examples
 
 ### CI/CD Pipeline Integration
 
-**JavaScript:**
-
 ```typescript
-// GitHub Actions / CI pipeline
+// GitHub Actions / CI pipeline code review
+import { createOpencodeServer, createOpencodeClient, type Session } from "@opencode-ai/sdk"
+
 async function runCodeReview(prFiles: string[]) {
-  const server = await createOpencodeServer()
-  const client = createOpencodeClient({ baseUrl: server.url })
-
-  const session = await client.session.create({
-    body: {
-      name: "PR Review",
-      agent: "general",
-    },
+  const server = await createOpencodeServer({ port: 4096 })
+  const client = createOpencodeClient({ 
+    baseUrl: server.url,
+    responseStyle: "data"
   })
 
-  const parts = [
-    { type: "text", text: "Review these changed files for issues:" },
-    ...prFiles.map((file) => ({
-      type: "file" as const,
-      mime: "text/plain",
-      url: `file://${file}`,
-    })),
-  ]
+  try {
+    const session = await client.session.create({
+      body: {
+        title: "PR Review",
+        agent: "general",
+      },
+    }) as unknown as Session
 
-  await client.session.prompt({
-    path: { id: session.data.id },
-    body: { parts },
-  })
+    const parts = [
+      { type: "text", text: "Review these changed files for issues:" },
+      ...prFiles.map((file) => ({
+        type: "file" as const,
+        mime: "text/plain",
+        url: `file://${file}`,
+      })),
+    ]
 
-  const messages = await client.session.messages({
-    path: { id: session.data.id },
-  })
+    await client.session.prompt({
+      path: { id: session.id },
+      body: { 
+        model: {
+          providerID: "anthropic",
+          modelID: "claude-3-5-sonnet-20241022"
+        },
+        parts 
+      },
+    })
 
-  server.close()
-  return messages.data
+    const messages = await client.session.messages({
+      path: { id: session.id },
+    })
+
+    return messages
+  } finally {
+    server.close()
+  }
 }
 ```
 
 ### Development Tool Integration
 
-**TypeScript:**
-
 ```typescript
+import { createOpencodeClient, type Session } from "@opencode-ai/sdk"
+
 class CodeAssistant {
-  private client: OpencodeClient
+  private client: ReturnType<typeof createOpencodeClient>
   private sessionId: string
 
-  async analyzeCodebase(rootPath: string) {
-    const files = await this.client.find.files({
-      query: { query: "*.ts", type: "file" },
+  constructor(baseUrl: string = "http://localhost:4096") {
+    this.client = createOpencodeClient({ 
+      baseUrl,
+      responseStyle: "data"
     })
-
-    // Process files in batches
-    const batchSize = 5
-    for (let i = 0; i < files.data.length; i += batchSize) {
-      const batch = files.data.slice(i, i + batchSize)
-      await this.analyzeBatch(batch)
-    }
   }
 
-  private async analyzeBatch(files: any[]) {
+  async initialize(title: string = "Code Analysis") {
+    const session = await this.client.session.create({
+      body: { title, agent: "general" }
+    }) as unknown as Session
+    
+    this.sessionId = session.id
+    return session
+  }
+
+  async analyzeCodebase(pattern: string = "*.ts") {
+    const files = await this.client.find.files({
+      query: { query: pattern },
+    })
+
+    // Process files in batches to avoid overwhelming the model
+    const batchSize = 5
+    const results = []
+
+    for (let i = 0; i < files.length; i += batchSize) {
+      const batch = files.slice(i, i + batchSize)
+      const result = await this.analyzeBatch(batch)
+      results.push(result)
+    }
+
+    return results
+  }
+
+  private async analyzeBatch(filePaths: string[]) {
     const parts = [
-      { type: "text", text: "Analyze these files for patterns and issues:" },
-      ...files.map((file) => ({
+      { type: "text", text: "Analyze these files for patterns, issues, and improvement opportunities:" },
+      ...filePaths.map((filePath) => ({
         type: "file" as const,
         mime: "text/plain",
-        url: file.url,
+        url: `file://${filePath}`,
       })),
     ]
 
-    await this.client.session.prompt({
+    return this.client.session.prompt({
       path: { id: this.sessionId },
-      body: { parts },
+      body: { 
+        model: {
+          providerID: "anthropic",
+          modelID: "claude-3-5-sonnet-20241022"
+        },
+        parts 
+      },
+    })
+  }
+
+  async getAnalysisResults() {
+    return this.client.session.messages({
+      path: { id: this.sessionId },
     })
   }
 }
+
+// Usage
+const assistant = new CodeAssistant()
+await assistant.initialize("Codebase Analysis")
+await assistant.analyzeCodebase("src/**/*.ts")
+const results = await assistant.getAnalysisResults()
 ```
 
-This guide provides LLMs with the comprehensive knowledge needed to effectively utilize OpenCode SDKs for AI-powered software development tasks across multiple programming languages.
+## Version Compatibility
+
+- **Current SDK Version**: 0.14.x
+- **OpenCode Server Compatibility**: Requires OpenCode server 0.14.x or compatible
+- **Node.js**: Requires Node.js 18+ or Bun runtime
+- **TypeScript**: Full TypeScript support with comprehensive type definitions
+
+## Migration Notes
+
+When upgrading from earlier versions:
+
+- Session creation now uses `title` instead of `name` in the body
+- Response style configuration has changed - use `responseStyle: "data"` for cleaner API responses
+- Model specification now requires `providerID` and `modelID` structure
+- Event subscription returns a stream object with additional metadata
+
+## Resources
+
+- **Documentation**: [https://opencode.ai/docs/sdk](https://opencode.ai/docs/sdk)
+- **GitHub Repository**: [https://github.com/sst/opencode](https://github.com/sst/opencode)
+- **NPM Package**: [@opencode-ai/sdk](https://www.npmjs.com/package/@opencode-ai/sdk)
+- **Type Definitions**: [Generated Types](https://github.com/sst/opencode/blob/dev/packages/sdk/js/src/gen/types.gen.ts)
+
+This guide provides LLMs with comprehensive knowledge needed to effectively utilize the OpenCode SDK for AI-powered software development tasks, including real-world integration patterns and best practices.
