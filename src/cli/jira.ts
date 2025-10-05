@@ -1,36 +1,20 @@
+import {
+  createOpencodeClient,
+  OpencodeClient,
+  type Part,
+} from "@opencode-ai/sdk";
+import { createOpencodeServer } from "@opencode-ai/sdk/server";
 import { JiraAuth } from "../auth/jira-auth.ts";
+import { createWorkspaceTool } from "../tool/create-workspace.ts";
 import { fetchJiraWorkitemTool } from "../tool/jira-workitem.ts";
 import { cmd } from "./cmd.ts";
-import { styledLog, styledSection, colors } from "./utils.ts";
-
-// Helper function to extract plain text from Jira description
-function formatDescription(description: any): string {
-  if (!description) return "";
-
-  // If it's already a string, return it
-  if (typeof description === "string") return description;
-
-  // If it's an object with content (Atlassian Document Format)
-  if (description.content && Array.isArray(description.content)) {
-    return description.content
-      .map((block: any) => {
-        if (block.type === "paragraph" && block.content) {
-          return block.content
-            .map((textBlock: any) => textBlock.text || "")
-            .join("");
-        }
-        return "";
-      })
-      .filter((text: string) => text.trim())
-      .join("\n");
-  }
-
-  // Fallback: try to get text property
-  if (description.text) return description.text;
-
-  // Last resort: convert to string
-  return String(description);
-}
+import {
+  styledTitleLog,
+  styledSection,
+  styledLog,
+  promptInput,
+  formatDescription,
+} from "./utils.ts";
 
 export const JiraCommand = cmd({
   command: "jira",
@@ -41,6 +25,7 @@ export const JiraCommand = cmd({
       .command(JiraAuthLogoutCommand)
       .command(JiraAuthStatusCommand)
       .command(JiraFetchWorkitemCommand)
+      .command(JiraFixWorkItemCommand)
       .demandCommand(),
   async handler() {},
 });
@@ -55,13 +40,13 @@ export const JiraAuthLoginCommand = cmd({
     // Check if already logged in
     const existingCreds = await JiraAuth.getCredentials();
     if (existingCreds) {
-      styledLog("Already logged in to Jira", "success");
+      styledTitleLog("Already logged in to Jira", "success");
       const testConnection = await JiraAuth.testConnection(existingCreds);
       if (testConnection) {
-        styledLog("Connection test successful", "success");
+        styledTitleLog("Connection test successful", "success");
         process.exit(0);
       } else {
-        styledLog(
+        styledTitleLog(
           "Stored credentials may be invalid. Please re-enter them.",
           "warning"
         );
@@ -76,7 +61,7 @@ export const JiraAuthLoginCommand = cmd({
     const token = await promptInput("Jira API Token: ", true); // Mask input for token
 
     if (!url || !email || !token) {
-      styledLog("All fields are required", "error");
+      styledTitleLog("All fields are required", "error");
       process.exit(1);
     }
 
@@ -84,18 +69,18 @@ export const JiraAuthLoginCommand = cmd({
     try {
       new URL(url);
     } catch {
-      styledLog("Invalid URL format", "error");
+      styledTitleLog("Invalid URL format", "error");
       process.exit(1);
     }
 
     const credentials = { url, email, token };
 
     // Test connection
-    styledLog("Testing connection...", "info");
+    styledTitleLog("Testing connection...", "info");
     const isValid = await JiraAuth.testConnection(credentials);
 
     if (!isValid) {
-      styledLog(
+      styledTitleLog(
         "Failed to connect to Jira. Please check your credentials.",
         "error"
       );
@@ -104,7 +89,7 @@ export const JiraAuthLoginCommand = cmd({
 
     // Store credentials
     await JiraAuth.storeCredentials(credentials);
-    styledLog("Successfully logged in to Jira!", "success");
+    styledTitleLog("Successfully logged in to Jira!", "success");
     process.exit(0);
   },
 });
@@ -118,72 +103,15 @@ export const JiraAuthLogoutCommand = cmd({
 
     const credentials = await JiraAuth.getCredentials();
     if (!credentials) {
-      styledLog("Not currently logged in to Jira", "error");
+      styledTitleLog("Not currently logged in to Jira", "error");
       process.exit(1);
     }
 
     await JiraAuth.clearCredentials();
-    styledLog("Successfully logged out of Jira", "success");
+    styledTitleLog("Successfully logged out of Jira", "success");
     process.exit(0);
   },
 });
-
-// Helper function for prompting user input
-async function promptInput(
-  prompt: string,
-  mask: boolean = false
-): Promise<string> {
-  // Style the prompt to match other output messages
-  process.stdout.write(`${colors.primary}◆${colors.reset} ${prompt}`);
-
-  if (mask) {
-    // For masked input, we'll use a simple approach
-    // In a real implementation, you might want to use a more sophisticated input library
-    const input = await new Promise<string>((resolve) => {
-      process.stdin.setRawMode(true);
-      let input = "";
-
-      process.stdin.on("data", (chunk) => {
-        const char = chunk.toString();
-
-        if (char === "\r" || char === "\n") {
-          process.stdin.setRawMode(false);
-          process.stdout.write(`${colors.primary}│${colors.reset}\n`);
-          resolve(input);
-          return;
-        }
-
-        if (char === "\u0003") {
-          // Ctrl+C
-          process.stdin.setRawMode(false);
-          process.stdout.write("\n");
-          process.exit(0);
-        }
-
-        if (char === "\u007f") {
-          // Backspace
-          if (input.length > 0) {
-            input = input.slice(0, -1);
-            process.stdout.write("\b \b");
-          }
-        } else {
-          input += char;
-          process.stdout.write("*");
-        }
-      });
-    });
-
-    return input;
-  } else {
-    return new Promise((resolve) => {
-      process.stdin.once("data", (chunk) => {
-        const input = chunk.toString().trim();
-        process.stdout.write(`${colors.primary}│${colors.reset}\n`);
-        resolve(input);
-      });
-    });
-  }
-}
 
 export const JiraAuthStatusCommand = cmd({
   command: "status",
@@ -194,7 +122,7 @@ export const JiraAuthStatusCommand = cmd({
 
     const credentials = await JiraAuth.getCredentials();
     if (!credentials) {
-      styledLog(
+      styledTitleLog(
         'Not logged in to Jira. Run "synapse jira login" first.',
         "error"
       );
@@ -209,13 +137,13 @@ export const JiraAuthStatusCommand = cmd({
     styledSection("Credentials", statusLines);
 
     // Test connection
-    styledLog("Testing connection...", "info");
+    styledTitleLog("Testing connection...", "info");
     const isValid = await JiraAuth.testConnection(credentials);
     if (isValid) {
-      styledLog("Connection successful", "success");
+      styledTitleLog("Connection successful", "success");
       process.exit(0);
     } else {
-      styledLog("Connection failed", "error");
+      styledTitleLog("Connection failed", "error");
       process.exit(1);
     }
   },
@@ -239,47 +167,33 @@ export const JiraFetchWorkitemCommand = cmd({
       styledSection(`Fetching workitem ${issueKey}...`);
       const workitem = await fetchJiraWorkitemTool.run({ issueKey });
 
-      styledLog("Workitem fetched successfully!", "success");
-      console.log(`${colors.primary}│${colors.reset}`);
-      console.log(`${colors.primary}│${colors.reset} Key: ${workitem.key}`);
-      console.log(`${colors.primary}│${colors.reset} ID: ${workitem.id}`);
-      console.log(
-        `${colors.primary}│${colors.reset} Summary: ${workitem.fields.summary}`
+      styledTitleLog("Workitem fetched successfully!", "success");
+      styledLog(``);
+      styledLog(`Key: ${workitem.key}`);
+      styledLog(`ID: ${workitem.id}`);
+      styledLog(`Summary: ${workitem.fields.summary}`);
+      styledLog(`Status: ${workitem.fields.status?.name || "Unknown"}`);
+      styledLog(
+        `Assignee: ${workitem.fields.assignee?.displayName || "Unassigned"}`
       );
-      console.log(
-        `${colors.primary}│${colors.reset} Status: ${
-          workitem.fields.status?.name || "Unknown"
-        }`
+      styledLog(
+        `Reporter: ${workitem.fields.reporter?.displayName || "Unknown"}`
       );
-      console.log(
-        `${colors.primary}│${colors.reset} Assignee: ${
-          workitem.fields.assignee?.displayName || "Unassigned"
-        }`
+      styledLog(
+        `Created: ${new Date(workitem.fields.created).toLocaleString()}`
       );
-      console.log(
-        `${colors.primary}│${colors.reset} Reporter: ${
-          workitem.fields.reporter?.displayName || "Unknown"
-        }`
-      );
-      console.log(
-        `${colors.primary}│${colors.reset} Created: ${new Date(
-          workitem.fields.created
-        ).toLocaleString()}`
-      );
-      console.log(
-        `${colors.primary}│${colors.reset} Updated: ${new Date(
-          workitem.fields.updated
-        ).toLocaleString()}`
+      styledLog(
+        `Updated: ${new Date(workitem.fields.updated).toLocaleString()}`
       );
 
       if (workitem.fields.description) {
         const descriptionText = formatDescription(workitem.fields.description);
-        console.log(`${colors.primary}│${colors.reset} ${descriptionText}`);
+        styledLog(`${descriptionText}`);
       }
 
       process.exit(0);
     } catch (error) {
-      styledLog(`Failed to fetch workitem ${issueKey}: ${error}`, "error");
+      styledTitleLog(`Failed to fetch workitem ${issueKey}: ${error}`, "error");
       process.exit(1);
     }
   },
@@ -296,6 +210,161 @@ export const JiraFixWorkItemCommand = cmd({
     }),
   async handler(argv) {
     const { issueKey } = argv;
-    styledSection(`Fixing Workitem ${issueKey}`);
+    styledSection(`Fixing workitem ${issueKey}`);
+
+    let server: any = null;
+    let originalCwd = process.cwd();
+
+    try {
+      // Fetch the workitem first
+      styledSection(`Fetching workitem...`);
+      const issue = await fetchJiraWorkitemTool.run({ issueKey });
+
+      styledTitleLog(`Retrieved workitem ${issueKey}`, "success");
+      styledLog("");
+      // Create workspace and start server
+      styledSection("Creating workspace...");
+      const workspace = await createWorkspaceTool.run({});
+      styledTitleLog(`Created workspace: ${workspace.worktreeName}`, "success");
+
+      // Move into the new workspace
+      process.chdir(workspace.worktreePath);
+
+      // Start server in new workspace
+      const hostname = "127.0.0.1";
+      const port = 4096;
+      styledLog("");
+      styledSection(`Starting OpenCode server on ${hostname}:${port}...`);
+      server = await createOpencodeServer({ hostname, port });
+
+      const client = createOpencodeClient({
+        baseUrl: server.url,
+      });
+
+      // Create a new session for the fix plan generation
+      styledSection("Creating session...");
+      const sessionResponse = await client.session.create({
+        body: {
+          title: `Fix Plan for ${issueKey}`,
+        },
+      });
+
+      const session = sessionResponse.data;
+      if (!session) {
+        throw new Error("Failed to create session");
+      }
+
+      styledTitleLog(`Session Created: ${session.id}`, "success");
+      styledLog("");
+
+      // Extract issue information
+      const summary = issue.fields.summary || "No summary available";
+      const description = formatDescription(issue.fields.description);
+      const issueType = issue.fields.issuetype?.name || "Unknown";
+
+      let prompt = await Bun.file(
+        new URL("../agent/plan-generator.md", import.meta.url)
+      ).text();
+
+      const issueData = `
+      Create a fix plan using the following details:
+      **Details**
+      Summary: ${summary}
+      Description: ${description}
+      IssueType: ${issueType}
+      `;
+
+      prompt += issueData;
+
+      // Send the injected content to the OpenCode session and wait for response
+      styledSection("Generating fix plan...");
+      await client.session.prompt({
+        path: { id: session.id },
+        body: {
+          model: {
+            providerID: "github-copilot",
+            modelID: "claude-sonnet-4",
+          },
+          parts: [
+            {
+              type: "text",
+              text: prompt,
+            },
+          ],
+        },
+      });
+
+      // Wait for the agent to process and respond
+      const messages = await waitForAgentResponse(client, session.id, 1);
+
+      if (!messages) {
+        throw new Error("Failed to get agent response");
+      }
+
+      // Log the latest message content for visibility
+      const latestMessage = messages[messages.length - 1];
+      const lastPart = ((latestMessage?.parts || []) as Part[]).pop();
+      if (lastPart && lastPart.type === "step-finish") {
+        // Check that the agent actually finished the task correctly
+        const outputPart = latestMessage.parts.pop();
+        if (outputPart.text === "[synapse-plan-created]") {
+          styledTitleLog("Fix plan created!", "success");
+        } else {
+          styledTitleLog("Error creating fix plan", "error");
+          styledLog(
+            `Last Agent output: ${outputPart.text.substring(0, 500) + "..."}`
+          );
+        }
+      }
+    } catch (error) {
+      styledTitleLog(
+        `Failed to create fix plan: ${
+          error instanceof Error ? error.message : String(error)
+        }`,
+        "error"
+      );
+      process.exit(1);
+    } finally {
+      // Cleanup
+      if (server) {
+        server.close();
+      }
+      // Restore original working directory
+      process.chdir(originalCwd);
+    }
   },
 });
+
+/**
+ * Helper function to wait for agent response by polling for new messages
+ */
+async function waitForAgentResponse(
+  client: OpencodeClient,
+  sessionId: string,
+  initialMessageCount: number,
+  maxWaitTime = 120000, // 2 minutes
+  pollInterval = 2000 // 2 seconds
+): Promise<any[]> {
+  const startTime = Date.now();
+
+  while (Date.now() - startTime < maxWaitTime) {
+    try {
+      const messagesResponse = await client.session.messages({
+        path: { id: sessionId },
+      });
+
+      const messages = messagesResponse.data;
+      if (messages && messages.length > initialMessageCount) {
+        return messages;
+      }
+
+      // Wait before polling again
+      await new Promise((resolve) => setTimeout(resolve, pollInterval));
+    } catch (error) {
+      styledTitleLog(`Error polling for messages: ${error}`, "error");
+      await new Promise((resolve) => setTimeout(resolve, pollInterval));
+    }
+  }
+
+  throw new Error(`Agent response timeout after ${maxWaitTime / 1000} seconds`);
+}
