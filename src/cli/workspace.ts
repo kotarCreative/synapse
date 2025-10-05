@@ -1,7 +1,7 @@
 import { createWorkspaceTool } from "../tool/create-workspace.ts";
 import { removeWorkspaceTool } from "../tool/remove-workspace.ts";
 import { cmd } from "./cmd.ts";
-import { styledLog, styledSection, colors } from "./utils.ts";
+import { styledLog, styledSection, colors, styledTitleLog } from "./utils.ts";
 
 export const WorkspaceCommand = cmd({
   command: "workspace",
@@ -80,12 +80,12 @@ export const WorkspaceRemoveCommand = cmd({
         removeDirectory: !keepDirectory
       });
 
-      styledLog("Workspace removed successfully!", "success");
-      console.log(`${colors.primary}│${colors.reset}`);
-      console.log(`${colors.primary}│${colors.reset} Workspace: ${result.worktreeName}`);
-      console.log(`${colors.primary}│${colors.reset} Branch: ${result.branchName}`);
-      console.log(`${colors.primary}│${colors.reset} Directory removed: ${result.directoryRemoved ? 'Yes' : 'No'}`);
-      console.log(`${colors.primary}│${colors.reset}`);
+      styledTitleLog("Workspace removed successfully!", "success");
+      styledLog(``);
+      styledLog(`Workspace: ${result.worktreeName}`, "primary");
+      styledLog(`Branch: ${result.branchName}`);
+      styledLog(`Directory removed: ${result.directoryRemoved ? 'Yes' : 'No'}`);
+      styledLog(``);
 
       process.exit(0);
     } catch (error) {
