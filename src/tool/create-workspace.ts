@@ -50,7 +50,7 @@ export const createWorkspaceTool: Tool<CreateWorkspaceArgs, WorkspaceResult> = {
 
     try {
       // Create the worktree with the new branch
-      await $`git worktree add -b ${branchName} ${worktreePath} > /dev/null 2>&1`;
+      await $`git worktree add -b ${branchName} ${worktreePath} > /dev/null`;
 
       return {
         worktreeName,

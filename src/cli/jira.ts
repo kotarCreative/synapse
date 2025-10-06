@@ -243,18 +243,18 @@ export const JiraFixWorkItemCommand = cmd({
 
       // Create a new session for the fix plan generation
       styledSection("Creating session...");
-      const sessionResponse = await client.session.create({
+      const planSessionResponse = await client.session.create({
         body: {
           title: `Fix Plan for ${issueKey}`,
         },
       });
 
-      const session = sessionResponse.data;
-      if (!session) {
+      const planSession = planSessionResponse.data;
+      if (!planSession) {
         throw new Error("Failed to create session");
       }
 
-      styledTitleLog(`Session Created: ${session.id}`, "success");
+      styledTitleLog(`Session Created: ${planSession.id}`, "success");
       styledLog("");
 
       // Extract issue information
@@ -262,7 +262,7 @@ export const JiraFixWorkItemCommand = cmd({
       const description = formatDescription(issue.fields.description);
       const issueType = issue.fields.issuetype?.name || "Unknown";
 
-      let prompt = await Bun.file(
+      let planPrompt = await Bun.file(
         new URL("../agent/plan-generator.md", import.meta.url)
       ).text();
 
@@ -274,12 +274,12 @@ export const JiraFixWorkItemCommand = cmd({
       IssueType: ${issueType}
       `;
 
-      prompt += issueData;
+      planPrompt += issueData;
 
       // Send the injected content to the OpenCode session and wait for response
       styledSection("Generating fix plan...");
       await client.session.prompt({
-        path: { id: session.id },
+        path: { id: planSession.id },
         body: {
           model: {
             providerID: "github-copilot",
@@ -288,37 +288,95 @@ export const JiraFixWorkItemCommand = cmd({
           parts: [
             {
               type: "text",
-              text: prompt,
+              text: planPrompt,
             },
           ],
         },
       });
 
       // Wait for the agent to process and respond
-      const messages = await waitForAgentResponse(client, session.id, 1);
+      const planMessages = await waitForAgentResponse(
+        client,
+        planSession.id,
+        1
+      );
 
-      if (!messages) {
+      if (!planMessages) {
         throw new Error("Failed to get agent response");
       }
 
-      // Log the latest message content for visibility
-      const latestMessage = messages[messages.length - 1];
-      const lastPart = ((latestMessage?.parts || []) as Part[]).pop();
-      if (lastPart && lastPart.type === "step-finish") {
+      const latestPlanMessage = planMessages[planMessages.length - 1];
+      const lastPlanPart = ((latestPlanMessage?.parts || []) as Part[]).pop();
+      if (lastPlanPart && lastPlanPart.type === "step-finish") {
         // Check that the agent actually finished the task correctly
-        const outputPart = latestMessage.parts.pop();
+        const outputPart = latestPlanMessage.parts.pop();
         if (outputPart.text === "[synapse-plan-created]") {
           styledTitleLog("Fix plan created!", "success");
+          styledLog("");
         } else {
           styledTitleLog("Error creating fix plan", "error");
           styledLog(
             `Last Agent output: ${outputPart.text.substring(0, 500) + "..."}`
           );
+          process.exit(1);
         }
+      }
+
+      // Create a new session for the fix plan generation
+      styledSection("Creating session...");
+      const fixSessionResponse = await client.session.create({
+        body: {
+          title: `Fix Plan for ${issueKey}`,
+        },
+      });
+
+      const fixSession = fixSessionResponse.data;
+      if (!fixSession) {
+        throw new Error("Failed to create session");
+      }
+
+      styledTitleLog(`Session Created: ${fixSession.id}`, "success");
+      styledLog("");
+
+      let fixPrompt = await Bun.file(
+        new URL("../agent/plan-executor.md", import.meta.url)
+      ).text();
+
+      // Execute the plan using another prompt
+      styledSection("Executing fix plan...");
+      await client.session.prompt({
+        path: { id: fixSession.id },
+        body: {
+          model: {
+            providerID: "github-copilot",
+            modelID: "grok-code-fast-1",
+          },
+          parts: [
+            {
+              type: "text",
+              text: fixPrompt,
+            },
+          ],
+        },
+      });
+
+      // Wait for the agent to process and respond
+      const fixMessages = await waitForAgentResponse(client, fixSession.id, 1);
+
+      if (!fixMessages) {
+        throw new Error("Failed to get agent response");
+      }
+
+      const latestFixMessage = fixMessages[fixMessages.length - 1];
+      const lastFixPart = ((latestFixMessage?.parts || []) as Part[]).pop();
+      if (lastFixPart && lastFixPart.type === "step-finish") {
+        // Check that the agent actually finished the task correctly
+        const outputPart = latestFixMessage.parts.pop();
+        styledSection("Fix executed!", [outputPart.text]);
       }
     } catch (error) {
       styledTitleLog(
-        `Failed to create fix plan: ${
+        `Failed to execute fix plan: ${
           error instanceof Error ? error.message : String(error)
         }`,
         "error"
