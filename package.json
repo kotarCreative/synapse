@@ -24,6 +24,7 @@
     "@octokit/auth-oauth-device": "^8.0.1",
     "@octokit/rest": "^22.0.0",
     "@opencode-ai/sdk": "0.14",
+    "@opentui": "https://github.com/sst/opentui.git",
     "@opentui/core": "^0.1.25",
     "jira.js": "^5.2.2",
     "xdg-basedir": "^5.1.0",

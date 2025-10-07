@@ -6,6 +6,8 @@ OpenTUI Core is a TypeScript terminal user interface (TUI) library that provides
 
 - Component-based architecture with Yoga layout engine
 - Native Zig rendering for high performance
+- **Syntax highlighting with Tree-Sitter integration**
+- **CodeRenderable for displaying highlighted source code**
 - Animation system with easing functions
 - 3D/WebGPU capabilities (optional)
 - Event handling (mouse, keyboard, focus)
@@ -14,7 +16,7 @@ OpenTUI Core is a TypeScript terminal user interface (TUI) library that provides
 ## Quick Start
 
 ```typescript
-import { CliRenderer, Box, Text } from "@opentui/core"
+import { CliRenderer, Box, Text, CodeRenderable, SyntaxStyle } from "@opentui/core"
 
 const renderer = new CliRenderer()
 
@@ -26,6 +28,20 @@ const app = Box()
   .child(Text("Hello World!").color("blue").backgroundColor("yellow"))
 
 renderer.render(app)
+
+// Example with syntax highlighted code
+const codeTheme = new SyntaxStyle({
+  keyword: { fg: "#FF7B72", bold: true },
+  string: { fg: "#A5D6FF" },
+  default: { fg: "#F0F6FC" }
+})
+
+const codeBlock = new CodeRenderable(renderer, {
+  id: "code",
+  content: 'const message = "Hello, World!";',
+  filetype: "javascript",
+  syntaxStyle: codeTheme
+})
 ```
 
 ## Core Architecture
@@ -93,6 +109,34 @@ parent.removeAllChildren()
 
 ### 2. Core Renderables
 
+#### CodeRenderable (Syntax Highlighted Code)
+
+The primary component for displaying syntax-highlighted code:
+
+```typescript
+import { CodeRenderable, SyntaxStyle, parseColor } from "@opentui/core"
+
+const codeBlock = new CodeRenderable(renderer, {
+  id: "my-code",
+  content: `function hello() {
+    console.log("Hello World!");
+  }`,
+  filetype: "javascript",
+  syntaxStyle: new SyntaxStyle({
+    keyword: { fg: parseColor("#FF7B72"), bold: true },
+    string: { fg: parseColor("#A5D6FF") },
+    function: { fg: parseColor("#D2A8FF") },
+    default: { fg: parseColor("#F0F6FC") }
+  }),
+  selectable: true,
+  selectionBg: "#264F78"
+})
+
+// Dynamic updates
+codeBlock.content = "const x = 42;"
+codeBlock.filetype = "typescript"
+```
+
 #### Text
 
 ```typescript
@@ -141,6 +185,53 @@ ProgressBar()
   .max(100)
   .color("green")
   .backgroundColor("gray")
+```
+
+#### Code (Syntax Highlighted Code)
+
+```typescript
+import { CodeRenderable, SyntaxStyle } from "@opentui/core"
+
+// Create syntax style theme
+const syntaxStyle = new SyntaxStyle({
+  keyword: { fg: parseColor("#FF7B72"), bold: true },
+  string: { fg: parseColor("#A5D6FF") },
+  comment: { fg: parseColor("#8B949E"), italic: true },
+  number: { fg: parseColor("#79C0FF") },
+  function: { fg: parseColor("#D2A8FF") },
+  type: { fg: parseColor("#FFA657") },
+  operator: { fg: parseColor("#FF7B72") },
+  variable: { fg: parseColor("#FFA657") },
+  property: { fg: parseColor("#79C0FF") },
+  default: { fg: parseColor("#F0F6FC") }
+})
+
+// Create code display
+const codeBlock = new CodeRenderable(renderer, {
+  id: "code-display",
+  content: `interface User {
+    name: string;
+    age: number;
+    email?: string;
+  }
+
+  const user: User = {
+    name: "Alice",
+    age: 25,
+    email: "alice@example.com"
+  };`,
+  filetype: "typescript", // or "javascript", "python", "rust", etc.
+  syntaxStyle,
+  backgroundColor: "#0D1117",
+  selectable: true, // enable text selection
+  selectionBg: "#264F78",
+  selectionFg: "#FFFFFF"
+})
+
+// Update content and language dynamically
+codeBlock.content = "console.log('Hello World!');"
+codeBlock.filetype = "javascript"
+codeBlock.syntaxStyle = newSyntaxStyle
 ```
 
 ### 3. CliRenderer
@@ -287,6 +378,135 @@ timeline.add(box, {
 timeline.once(element, { scale: 1.2, duration: 300 })
 ```
 
+## Code Rendering & Syntax Highlighting
+
+### Tree-Sitter Integration
+
+OpenTUI Core includes powerful syntax highlighting powered by Tree-Sitter parsers:
+
+```typescript
+import { CodeRenderable, SyntaxStyle, parseColor } from "@opentui/core"
+
+// GitHub Dark theme example
+const githubDarkTheme = new SyntaxStyle({
+  keyword: { fg: parseColor("#FF7B72"), bold: true },
+  string: { fg: parseColor("#A5D6FF") },
+  comment: { fg: parseColor("#8B949E"), italic: true },
+  number: { fg: parseColor("#79C0FF") },
+  function: { fg: parseColor("#D2A8FF") },
+  type: { fg: parseColor("#FFA657") },
+  operator: { fg: parseColor("#FF7B72") },
+  variable: { fg: parseColor("#FFA657") },
+  property: { fg: parseColor("#79C0FF") },
+  bracket: { fg: parseColor("#F0F6FC") },
+  punctuation: { fg: parseColor("#F0F6FC") },
+  default: { fg: parseColor("#F0F6FC") }
+})
+```
+
+### Supported Languages
+
+The CodeRenderable supports syntax highlighting for:
+- **TypeScript** (`"typescript"`)
+- **JavaScript** (`"javascript"`)
+- **Python** (`"python"`)
+- **Rust** (`"rust"`)
+- **Go** (`"go"`)
+- **C/C++** (`"c"`, `"cpp"`)
+- **JSON** (`"json"`)
+- **HTML** (`"html"`)
+- **CSS** (`"css"`)
+- **Bash** (`"bash"`)
+- And many more...
+
+### Creating Custom Themes
+
+```typescript
+// From theme tokens (VS Code compatible)
+import { SyntaxStyle, type ThemeTokenStyle } from "@opentui/core"
+
+const themeTokens: ThemeTokenStyle[] = [
+  {
+    scope: ["keyword", "storage"],
+    style: {
+      foreground: "#FF7B72",
+      bold: true
+    }
+  },
+  {
+    scope: ["string"],
+    style: {
+      foreground: "#A5D6FF"
+    }
+  },
+  {
+    scope: ["comment"],
+    style: {
+      foreground: "#8B949E",
+      italic: true
+    }
+  }
+]
+
+const customTheme = SyntaxStyle.fromTheme(themeTokens)
+
+// Or create directly
+const directTheme = new SyntaxStyle({
+  keyword: { fg: parseColor("#FF7B72"), bold: true },
+  string: { fg: parseColor("#A5D6FF") },
+  comment: { fg: parseColor("#8B949E"), italic: true, dim: true },
+  number: { fg: parseColor("#79C0FF") },
+  function: { fg: parseColor("#D2A8FF"), italic: true },
+  type: { fg: parseColor("#FFA657"), bold: true },
+  default: { fg: parseColor("#F0F6FC") }
+})
+```
+
+### Async Highlighting
+
+CodeRenderable performs syntax highlighting asynchronously to maintain UI responsiveness:
+
+```typescript
+const codeBlock = new CodeRenderable(renderer, {
+  id: "async-code",
+  content: largeCodeFile, // Large file won't block UI
+  filetype: "typescript",
+  syntaxStyle: theme
+})
+
+// Text appears immediately as fallback
+// Highlighting applies when Tree-Sitter parsing completes
+// Multiple content changes are batched efficiently
+```
+
+### Code Selection & Interaction
+
+```typescript
+const interactiveCode = new CodeRenderable(renderer, {
+  id: "interactive-code",
+  content: sourceCode,
+  filetype: "javascript",
+  syntaxStyle: theme,
+  selectable: true, // Enable text selection
+  selectionBg: "#264F78", // Selection background
+  selectionFg: "#FFFFFF", // Selection text color
+  focusable: true // Allow keyboard focus
+})
+
+// Handle selection events
+interactiveCode.onSelectionChange((start, end, selectedText) => {
+  console.log(`Selected: ${selectedText}`)
+})
+```
+
+### Performance Features
+
+- **Lazy highlighting**: Syntax highlighting runs asynchronously
+- **Fallback rendering**: Plain text displays immediately while highlighting loads
+- **Batched updates**: Multiple rapid content changes are efficiently batched
+- **Memory efficient**: Tree-Sitter parsers are reused across components
+- **Caching**: Parsed syntax trees are cached for repeated content
+
 ## Advanced Features
 
 ### 3D/WebGPU (Optional)
@@ -327,9 +547,29 @@ const output = renderer.getOutput() // for testing
 Colors can be specified as:
 
 - **Named colors**: `"red"`, `"blue"`, `"green"`, `"yellow"`, `"cyan"`, `"magenta"`, `"white"`, `"black"`, `"gray"`
-- **Hex codes**: `"#ff0000"`, `"#00ff00"`
+- **Hex codes**: `"#ff0000"`, `"#00ff00"`, `"#FF7B72"`
 - **RGB objects**: `{r: 255, g: 0, b: 0, a?: 1}`
 - **HSL**: `"hsl(0, 100%, 50%)"`
+
+### parseColor Utility
+
+For syntax highlighting and advanced color usage, use the `parseColor` helper:
+
+```typescript
+import { parseColor } from "@opentui/core"
+
+// Convert color strings to RGBA objects
+const redColor = parseColor("#FF7B72")     // Hex
+const blueColor = parseColor("blue")       // Named color
+const rgbColor = parseColor("rgb(255, 0, 0)") // RGB string
+
+// Use in syntax styles
+const syntaxStyle = new SyntaxStyle({
+  keyword: { fg: parseColor("#FF7B72"), bold: true },
+  string: { fg: parseColor("#A5D6FF") },
+  comment: { fg: parseColor("#8B949E"), italic: true }
+})
+```
 
 ## Layout System (Yoga)
 
@@ -484,6 +724,66 @@ const dashboard = Box()
         ProgressBar().value(75).marginBottom(1),
         Text("Status: Running").color("green"),
       ]),
+  ])
+```
+
+### Code Editor with Syntax Highlighting
+
+```typescript
+import { CodeRenderable, SyntaxStyle, parseColor } from "@opentui/core"
+
+// Create GitHub-like dark theme
+const codeTheme = new SyntaxStyle({
+  keyword: { fg: parseColor("#FF7B72"), bold: true },
+  string: { fg: parseColor("#A5D6FF") },
+  comment: { fg: parseColor("#8B949E"), italic: true },
+  function: { fg: parseColor("#D2A8FF") },
+  type: { fg: parseColor("#FFA657") },
+  default: { fg: parseColor("#F0F6FC") }
+})
+
+const codeEditor = Box()
+  .flexDirection("column")
+  .width("100%")
+  .height("100%")
+  .children([
+    // Header with file info
+    Box()
+      .backgroundColor("#21262D")
+      .border({ width: 1, style: "solid", color: "#30363D" })
+      .padding(1)
+      .child(Text("main.ts").color("#F0F6FC").fontWeight("bold")),
+    
+    // Code content with syntax highlighting
+    Box()
+      .flex(1)
+      .backgroundColor("#0D1117")
+      .child(
+        new CodeRenderable(renderer, {
+          id: "editor-code",
+          content: `interface User {
+  name: string;
+  age: number;
+  email?: string;
+}
+
+function createUser(name: string, age: number): User {
+  return { name, age };
+}
+
+const users: User[] = [
+  createUser("Alice", 25),
+  createUser("Bob", 30)
+];
+
+console.log(\`Total users: \${users.length}\`);`,
+          filetype: "typescript",
+          syntaxStyle: codeTheme,
+          selectable: true,
+          selectionBg: "#264F78",
+          selectionFg: "#FFFFFF"
+        })
+      ),
   ])
 ```
 
