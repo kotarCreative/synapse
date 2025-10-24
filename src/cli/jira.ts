@@ -361,7 +361,7 @@ export const JiraFixWorkItemCommand = cmd({
       });
 
       // Wait for the agent to process and respond
-      const fixMessages = await waitForAgentResponse(client, fixSession.id, 1);
+      const fixMessages = await waitForAgentResponse(client, fixSession.id, 1, 600);
 
       if (!fixMessages) {
         throw new Error("Failed to get agent response");
@@ -400,12 +400,14 @@ async function waitForAgentResponse(
   client: OpencodeClient,
   sessionId: string,
   initialMessageCount: number,
-  maxWaitTime = 120000, // 2 minutes
-  pollInterval = 2000 // 2 seconds
+  maxWaitTime = 120, // 2 minutes
+  pollInterval = 2 // 2 seconds
 ): Promise<any[]> {
+  const maxWaitTimeMs = maxWaitTime * 1000;
+  const pollIntervalMs = pollInterval * 1000;
   const startTime = Date.now();
 
-  while (Date.now() - startTime < maxWaitTime) {
+  while (Date.now() - startTime < maxWaitTimeMs) {
     try {
       const messagesResponse = await client.session.messages({
         path: { id: sessionId },
@@ -417,12 +419,12 @@ async function waitForAgentResponse(
       }
 
       // Wait before polling again
-      await new Promise((resolve) => setTimeout(resolve, pollInterval));
+      await new Promise((resolve) => setTimeout(resolve, pollIntervalMs));
     } catch (error) {
       styledTitleLog(`Error polling for messages: ${error}`, "error");
-      await new Promise((resolve) => setTimeout(resolve, pollInterval));
+      await new Promise((resolve) => setTimeout(resolve, pollIntervalMs));
     }
   }
 
-  throw new Error(`Agent response timeout after ${maxWaitTime / 1000} seconds`);
+  throw new Error(`Agent response timeout after ${maxWaitTime} seconds`);
 }
