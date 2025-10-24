@@ -1,20 +1,83 @@
 import * as React from "react";
+import { useState } from "react";
 import { render } from "@opentui/react";
-import { RGBA } from "@opentui/core";
+import { RGBA, type SelectOption } from "@opentui/core";
 import { DiffViewer } from "./diff-viewer";
 import { parsePatch } from "diff";
+import { relative } from "node:path";
 
-function Sidebar() {
+function Sidebar({
+  selectedWorktree,
+  setSelectedWorktree,
+}: {
+  selectedWorktree: string | null;
+  setSelectedWorktree: (w: string | null) => void;
+}) {
+  // Get all worktrees
+  let worktrees: string[] = [];
+  try {
+    const result = Bun.spawnSync(["git", "worktree", "list"], {
+      cwd: process.cwd(),
+      stdio: ["ignore", "pipe", "ignore"],
+    });
+    if (result.success) {
+      const output = result.stdout.toString().trim();
+      const lines = output.split("\n");
+      worktrees = lines
+        .map((line) => line.trim().split(/\s+/)[0])
+        .filter((path): path is string => path !== undefined && path.length > 0)
+        .filter((w) => w !== process.cwd())
+        .map((w) => relative(process.cwd(), w));
+    }
+  } catch {
+    // Git not available or not a git repo
+  }
+
   return (
     <box
       style={{
         width: "25%",
         height: "100%",
-        paddingLeft: 1,
-        paddingRight: 1,
+        flexDirection: "column",
+        backgroundColor: "#150A18",
       }}
     >
-      <text>Sidebar Content</text>
+      <box style={{ padding: 1 }}>
+        <text style={{ fg: RGBA.fromInts(150, 200, 255, 255) }}>Worktrees</text>
+      </box>
+      {worktrees.length > 0 ? (
+        <select
+          options={worktrees.map(
+            (worktree): SelectOption => ({
+              name: worktree,
+              value: worktree,
+              description: "",
+            }),
+          )}
+          focused
+          onChange={(_, option) => setSelectedWorktree(option?.value || null)}
+          backgroundColor="transparent"
+          textColor="#ffffff"
+          focusedBackgroundColor="#150A18"
+          focusedTextColor="#ffffff"
+          selectedBackgroundColor="#312136"
+          selectedTextColor="#ffffff"
+          descriptionColor="#888888"
+          selectedDescriptionColor="#666666"
+          wrapSelection
+          style={{ height: "100%" }}
+        />
+      ) : (
+        <box
+          style={{
+            alignItems: "center",
+            height: "100%",
+            justifyContent: "center",
+          }}
+        >
+          <text fg={RGBA.fromInts(136, 136, 136, 255)}>No worktrees found</text>
+        </box>
+      )}
     </box>
   );
 }
@@ -61,27 +124,12 @@ function MainContent() {
   );
 }
 
-function Footer() {
+function Footer({ selectedWorktree }: { selectedWorktree: string | null }) {
   const currentDir = process.cwd();
   const homeDir = process.env.HOME || "";
   const displayDir = currentDir.startsWith(homeDir)
     ? currentDir.replace(homeDir, "~")
     : currentDir;
-
-  // Get current git branch
-  let gitBranch = "";
-  try {
-    const result = Bun.spawnSync(["git", "rev-parse", "--abbrev-ref", "HEAD"], {
-      cwd: currentDir,
-      stdio: ["ignore", "pipe", "ignore"],
-    });
-    if (result.success) {
-      gitBranch = result.stdout.toString().trim();
-    }
-  } catch {
-    // Git not available or not a git repo
-    gitBranch = "git not initialized";
-  }
 
   return (
     <box
@@ -95,9 +143,9 @@ function Footer() {
     >
       <text>synapse</text>
       <text fg={RGBA.fromInts(180, 180, 180, 255)}> {displayDir}</text>
-      {gitBranch && (
+      {selectedWorktree && (
         <box style={{ marginLeft: "auto" }}>
-          <text fg={RGBA.fromInts(150, 200, 255, 255)}>{gitBranch}</text>
+          <text fg={RGBA.fromInts(150, 200, 255, 255)}>{selectedWorktree}</text>
         </box>
       )}
     </box>
@@ -105,6 +153,8 @@ function Footer() {
 }
 
 export function TwoColumnLayout() {
+  const [selectedWorktree, setSelectedWorktree] = useState<string | null>(null);
+
   return (
     <box
       style={{
@@ -119,10 +169,13 @@ export function TwoColumnLayout() {
           flexDirection: "row",
         }}
       >
-        <Sidebar />
+        <Sidebar
+          selectedWorktree={selectedWorktree}
+          setSelectedWorktree={setSelectedWorktree}
+        />
         <MainContent />
       </box>
-      <Footer />
+      <Footer selectedWorktree={selectedWorktree} />
     </box>
   );
 }
