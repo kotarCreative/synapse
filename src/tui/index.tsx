@@ -45,7 +45,17 @@ function MainContent() {
       {parsedFiles.length > 0 ? (
         <DiffViewer parsedFiles={parsedFiles} />
       ) : (
-        <text>No changes</text>
+        <box
+          style={{
+            flexDirection: "column",
+            alignItems: "center",
+            justifyContent: "center",
+            height: "100%",
+          }}
+        >
+          <text style={{ marginBottom: 1 }}>👻</text>
+          <text fg={RGBA.fromInts(136, 136, 136, 255)}>No changes to view</text>
+        </box>
       )}
     </box>
   );
