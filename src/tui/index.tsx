@@ -1,17 +1,20 @@
 import * as React from "react";
-import { useState } from "react";
-import { render } from "@opentui/react";
+import { useState, useEffect } from "react";
+import { render, useKeyboard } from "@opentui/react";
 import { RGBA, type SelectOption } from "@opentui/core";
 import { DiffViewer } from "./diff-viewer";
 import { parsePatch } from "diff";
-import { relative } from "node:path";
+import { relative, join } from "node:path";
+import { gitDiffBranchesTool } from "../tool/git-diff-branches";
 
 function Sidebar({
   selectedWorktree,
   setSelectedWorktree,
+  currentFocus,
 }: {
   selectedWorktree: string | null;
   setSelectedWorktree: (w: string | null) => void;
+  currentFocus: "sidebar" | "main";
 }) {
   // Get all worktrees
   let worktrees: string[] = [];
@@ -39,10 +42,16 @@ function Sidebar({
         width: "25%",
         height: "100%",
         flexDirection: "column",
-        backgroundColor: "#150A18",
+        backgroundColor: "#1C0E1F",
       }}
     >
-      <box style={{ padding: 1 }}>
+      <box
+        style={{
+          padding: 1,
+          backgroundColor:
+            currentFocus === "sidebar" ? "#150A18" : "transparent",
+        }}
+      >
         <text style={{ fg: RGBA.fromInts(150, 200, 255, 255) }}>Worktrees</text>
       </box>
       {worktrees.length > 0 ? (
@@ -54,7 +63,7 @@ function Sidebar({
               description: "",
             }),
           )}
-          focused
+          focused={currentFocus === "sidebar"}
           onChange={(_, option) => setSelectedWorktree(option?.value || null)}
           backgroundColor="transparent"
           textColor="#ffffff"
@@ -82,21 +91,13 @@ function Sidebar({
   );
 }
 
-function MainContent() {
-  let parsedFiles: any[] = [];
-  try {
-    const result = Bun.spawnSync(["git", "diff"], {
-      cwd: process.cwd(),
-      stdio: ["ignore", "pipe", "ignore"],
-    });
-    if (result.success) {
-      const diffText = result.stdout.toString();
-      parsedFiles = parsePatch(diffText);
-    }
-  } catch {
-    // Not a git repo or git not available
-  }
-
+function MainContent({
+  parsedFiles,
+  currentFocus,
+}: {
+  parsedFiles: any[];
+  currentFocus: "sidebar" | "main";
+}) {
   return (
     <box
       style={{
@@ -106,7 +107,10 @@ function MainContent() {
       }}
     >
       {parsedFiles.length > 0 ? (
-        <DiffViewer parsedFiles={parsedFiles} />
+        <DiffViewer
+          focused={currentFocus === "main"}
+          parsedFiles={parsedFiles}
+        />
       ) : (
         <box
           style={{
@@ -154,6 +158,49 @@ function Footer({ selectedWorktree }: { selectedWorktree: string | null }) {
 
 export function TwoColumnLayout() {
   const [selectedWorktree, setSelectedWorktree] = useState<string | null>(null);
+  const [parsedFiles, setParsedFiles] = useState<any[]>([]);
+  const [currentFocus, setCurrentFocus] = useState<"sidebar" | "main">(
+    "sidebar",
+  );
+
+  useKeyboard((key) => {
+    if (key.name === "tab") {
+      setCurrentFocus(currentFocus === "sidebar" ? "main" : "sidebar");
+    }
+  });
+
+  useEffect(() => {
+    const fetchDiff = async () => {
+      if (!selectedWorktree) {
+        setParsedFiles([]);
+        return;
+      }
+      const worktreePath = join(process.cwd(), selectedWorktree);
+      try {
+        const branchResult = Bun.spawnSync(
+          ["git", "branch", "--show-current"],
+          {
+            cwd: worktreePath,
+            stdio: ["ignore", "pipe", "ignore"],
+          },
+        );
+        if (!branchResult.success) {
+          throw new Error("Failed to get current branch");
+        }
+        const branch = branchResult.stdout.toString().trim();
+        const diffResult = await gitDiffBranchesTool.run({
+          branch1: branch,
+          branch2: "dev",
+        });
+        const parsed = parsePatch(diffResult.diff);
+        setParsedFiles(parsed);
+      } catch (error) {
+        console.error("Error fetching diff:", error);
+        setParsedFiles([]);
+      }
+    };
+    fetchDiff();
+  }, [selectedWorktree]);
 
   return (
     <box
@@ -172,8 +219,9 @@ export function TwoColumnLayout() {
         <Sidebar
           selectedWorktree={selectedWorktree}
           setSelectedWorktree={setSelectedWorktree}
+          currentFocus={currentFocus}
         />
-        <MainContent />
+        <MainContent parsedFiles={parsedFiles} currentFocus={currentFocus} />
       </box>
       <Footer selectedWorktree={selectedWorktree} />
     </box>

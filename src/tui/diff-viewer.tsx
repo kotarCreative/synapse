@@ -15,9 +15,10 @@ interface AppProps {
     newFileName?: string;
     hunks: any[];
   }>;
+  focused?: boolean;
 }
 
-export function DiffViewer({ parsedFiles }: AppProps) {
+export function DiffViewer({ parsedFiles, focused = false }: AppProps) {
   const { width: initialWidth } = useTerminalDimensions();
   const [width, setWidth] = React.useState(initialWidth);
   const [collapsed, setCollapsed] = React.useState<boolean[]>(
@@ -46,7 +47,11 @@ export function DiffViewer({ parsedFiles }: AppProps) {
   return (
     <box
       key={String(useSplitView)}
-      style={{ flexDirection: "column", height: "100%" }}
+      style={{
+        flexDirection: "column",
+        height: "100%",
+        backgroundColor: focused ? "#150A18" : "transparent",
+      }}
     >
       <scrollbox
         scrollAcceleration={new MacOSScrollAccel()}
@@ -65,7 +70,7 @@ export function DiffViewer({ parsedFiles }: AppProps) {
             },
           },
         }}
-        focused
+        focused={focused}
       >
         <box style={{ flexDirection: "column" }}>
           {parsedFiles.map((file, idx) => {
@@ -107,12 +112,16 @@ export function DiffViewer({ parsedFiles }: AppProps) {
                 </box>
                 {!collapsed[idx] && (
                   <>
-                     <FileEditPreview
-                       hunks={file.hunks}
-                       paddingLeft={0}
-                       splitView={useSplitView}
-                       filePath={(file.newFileName || file.oldFileName || "").replace(/^[ab]\//, "")}
-                     />
+                    <FileEditPreview
+                      hunks={file.hunks}
+                      paddingLeft={0}
+                      splitView={useSplitView}
+                      filePath={(
+                        file.newFileName ||
+                        file.oldFileName ||
+                        ""
+                      ).replace(/^[ab]\//, "")}
+                    />
                   </>
                 )}
               </box>
