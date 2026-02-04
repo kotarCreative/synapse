@@ -1,4 +1,71 @@
+// =============================================================================
+// Retry Utility
+// =============================================================================
+
+export interface RetryOptions {
+  /** Maximum number of retry attempts (default: 3) */
+  maxAttempts?: number;
+  /** Initial delay in milliseconds (default: 1000) */
+  delayMs?: number;
+  /** Backoff multiplier for each retry (default: 2) */
+  backoffFactor?: number;
+  /** Maximum delay in milliseconds (default: 30000) */
+  maxDelayMs?: number;
+  /** Optional function to determine if an error is retryable */
+  isRetryable?: (error: unknown) => boolean;
+  /** Optional callback for retry events */
+  onRetry?: (error: unknown, attempt: number, delayMs: number) => void;
+}
+
+/**
+ * Execute a function with exponential backoff retry logic
+ */
+export async function withRetry<T>(
+  fn: () => Promise<T>,
+  options: RetryOptions = {}
+): Promise<T> {
+  const {
+    maxAttempts = 3,
+    delayMs = 1000,
+    backoffFactor = 2,
+    maxDelayMs = 30000,
+    isRetryable = () => true,
+    onRetry,
+  } = options;
+
+  let lastError: unknown;
+  let currentDelay = delayMs;
+
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    try {
+      return await fn();
+    } catch (error) {
+      lastError = error;
+
+      // Check if we've exhausted attempts or error is not retryable
+      if (attempt === maxAttempts || !isRetryable(error)) {
+        throw error;
+      }
+
+      // Notify about retry
+      onRetry?.(error, attempt, currentDelay);
+
+      // Wait before retrying
+      await new Promise((resolve) => setTimeout(resolve, currentDelay));
+
+      // Calculate next delay with exponential backoff, capped at maxDelayMs
+      currentDelay = Math.min(currentDelay * backoffFactor, maxDelayMs);
+    }
+  }
+
+  // This should never be reached, but TypeScript needs it
+  throw lastError;
+}
+
+// =============================================================================
 // Styling utilities
+// =============================================================================
+
 export const colors = {
   primary: "\x1b[35m", // Magenta
   success: "\x1b[32m", // Green

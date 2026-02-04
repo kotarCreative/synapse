@@ -41,17 +41,10 @@ export const removeWorkspaceTool: Tool<RemoveWorkspaceArgs, RemoveWorkspaceResul
     let branchName: string;
     let hash: string;
 
-    if (workspaceName.startsWith('synapse-')) {
-      // Full workspace name provided
-      worktreeName = workspaceName;
-      hash = workspaceName.replace('synapse-', '');
-      branchName = `synapse/${hash}`;
-    } else {
-      // Just hash provided
-      hash = workspaceName;
-      worktreeName = `synapse-${hash}`;
-      branchName = `synapse/${hash}`;
-    }
+    // Just hash provided
+    hash = workspaceName;
+    worktreeName = workspaceName;
+    branchName = `synapse/${hash}`;
 
     // Get the worktree path
     const worktreePath = `${process.cwd()}/${worktreeName}`;

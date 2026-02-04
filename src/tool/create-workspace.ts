@@ -7,6 +7,7 @@ import { $ } from "bun";
 export interface CreateWorkspaceArgs {
   /** Optional base path where the worktree should be created. Defaults to current directory */
   basePath?: string;
+    worktreeName?: string;
 }
 
 /**
@@ -43,8 +44,8 @@ export const createWorkspaceTool: Tool<CreateWorkspaceArgs, WorkspaceResult> = {
 
   async run(args: CreateWorkspaceArgs = {}): Promise<WorkspaceResult> {
     const hash = generateHash();
-    const worktreeName = `synapse-${hash}`;
-    const branchName = `synapse/${hash}`;
+    const worktreeName = args.worktreeName || `synapse-${hash}`;
+    const branchName = args.worktreeName ? `synapse/${args.worktreeName}` : `synapse/${hash}`;
     const basePath = args.basePath || process.cwd();
     const worktreePath = `${basePath}/${worktreeName}`;
 

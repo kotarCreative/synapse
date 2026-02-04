@@ -202,21 +202,7 @@ export const FileEditPreviewTitle = ({
     <box style={{ backgroundColor: FILE_TITLE_BG, padding: 1 }}>
       <text>
         {isNewFile ? "Created" : isDeleted ? "Deleted" : "Updated"}{" "}
-        <strong>{filePath}</strong>
-        {numAdditions > 0 || numRemovals > 0 ? " with " : ""}
-        {numAdditions > 0 ? (
-          <>
-            <strong>{numAdditions}</strong>{" "}
-            {numAdditions > 1 ? "additions" : "addition"}
-          </>
-        ) : null}
-        {numAdditions > 0 && numRemovals > 0 ? " and " : null}
-        {numRemovals > 0 ? (
-          <>
-            <strong>{numRemovals}</strong>{" "}
-            {numRemovals > 1 ? "removals" : "removal"}
-          </>
-        ) : null}
+        <strong>{filePath}</strong>+{numAdditions} | -{numRemovals}
       </text>
     </box>
   );
