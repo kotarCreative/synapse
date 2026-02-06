@@ -21,52 +21,7 @@ interface AppProps {
 export function DiffViewer({ parsedFiles, focused = false }: AppProps) {
   const { width: initialWidth } = useTerminalDimensions();
   const [width, setWidth] = React.useState(initialWidth);
-  const [collapsed, setCollapsed] = React.useState<boolean[]>(
-    parsedFiles.map(() => true),
-  );
   const [selectedIndex, setSelectedIndex] = React.useState(0);
-  const [prevIndex, setPrevIndex] = React.useState(0);
-  const scrollboxRef = React.useRef<ScrollBoxRenderable>(null);
-
-  const toggleCollapse = (index: number) => {
-    setCollapsed((prev) => prev.map((c, i) => (i === index ? !c : c)));
-  };
-
-  const heights = React.useMemo(() => {
-    return parsedFiles.map((file, idx) => {
-      let h = 2; // title height
-      if (!collapsed[idx]) {
-        h += file.hunks.reduce((sum, hunk) => sum + hunk.lines.length, 0);
-      }
-      return h;
-    });
-  }, [parsedFiles, collapsed]);
-
-  React.useEffect(() => {
-    if (
-      !scrollboxRef.current ||
-      selectedIndex < 0 ||
-      selectedIndex >= heights.length
-    )
-      return;
-
-    if (selectedIndex == 0) {
-      scrollboxRef.current.scrollTo(0);
-      return;
-    }
-    const y = heights
-      .slice(0, selectedIndex)
-      .reduce((sum, h) => sum + h + 1, 0);
-    let itemHeight = heights[selectedIndex]!;
-    if (selectedIndex < prevIndex) {
-      itemHeight = -itemHeight;
-    }
-    scrollboxRef.current.scrollBy(itemHeight);
-  }, [selectedIndex, heights]);
-
-  React.useEffect(() => {
-    setPrevIndex(selectedIndex);
-  }, [selectedIndex]);
 
   useOnResize(
     React.useCallback((newWidth: number) => {
@@ -90,42 +45,99 @@ export function DiffViewer({ parsedFiles, focused = false }: AppProps) {
         setSelectedIndex((prev) =>
           prev < parsedFiles.length - 1 ? prev + 1 : 0,
         );
-      } else if (key.name === "return") {
-        toggleCollapse(selectedIndex);
       }
     }
   });
+
+  const selectedFile = parsedFiles[selectedIndex];
+  const selectedCounts = React.useMemo(() => {
+    if (!selectedFile) return { additions: 0, removals: 0 };
+    const additions = selectedFile.hunks.reduce(
+      (count, hunk) =>
+        count + hunk.lines.filter((_) => _.startsWith("+")).length,
+      0,
+    );
+    const removals = selectedFile.hunks.reduce(
+      (count, hunk) =>
+        count + hunk.lines.filter((_) => _.startsWith("-")).length,
+      0,
+    );
+    return { additions, removals };
+  }, [selectedFile]);
+
+  const selectedTitle = React.useMemo(() => {
+    if (!selectedFile) return "";
+    const isNewFile =
+      selectedCounts.additions > 0 && selectedCounts.removals === 0;
+    const isDeleted =
+      selectedCounts.removals > 0 && selectedCounts.additions === 0;
+    const titleText = `${isNewFile ? "Created" : isDeleted ? "Deleted" : "Updated"} ${(selectedFile.newFileName || selectedFile.oldFileName || "").replace(/^[ab]\//, "")}`;
+    return titleText.trim();
+  }, [selectedFile, selectedCounts]);
+
+  const formatSidebarTitle = (file: AppProps["parsedFiles"][number]) => {
+    const primaryPath = file.newFileName || file.oldFileName || "";
+    const rawPath =
+      primaryPath === "dev/null"
+        ? file.oldFileName || ""
+        : primaryPath;
+    const cleanedPath = rawPath.replace(/^[ab]\//, "");
+    if (!cleanedPath) return "";
+    const parts = cleanedPath.split("/");
+    return parts[parts.length - 1] || "";
+  };
 
   return (
     <box
       key={String(useSplitView)}
       style={{
-        flexDirection: "column",
+        flexDirection: "row",
         height: "100%",
         backgroundColor: focused ? "#150A18" : "transparent",
       }}
     >
-      <scrollbox
-        ref={scrollboxRef}
-        scrollAcceleration={new MacOSScrollAccel()}
+      <box
         style={{
-          flexGrow: 1,
-          padding: 1,
-          rootOptions: {
-            backgroundColor: "transparent",
-            border: false,
-          },
-          scrollbarOptions: {
-            showArrows: false,
-            trackOptions: {
-              foregroundColor: "#4a4a4a",
-              backgroundColor: "transparent",
-            },
-          },
+          width: 36,
+          backgroundColor: RGBA.fromInts(18, 18, 22, 255),
         }}
-        focused={false}
       >
-        <box style={{ flexDirection: "column" }}>
+        <box
+          style={{
+            paddingLeft: 1,
+            paddingRight: 1,
+            paddingTop: 1,
+            paddingBottom: 1,
+            backgroundColor: RGBA.fromInts(24, 24, 30, 255),
+          }}
+        >
+          <text fg={RGBA.fromInts(170, 170, 180, 255)}>
+            Changed Files
+          </text>
+        </box>
+        <scrollbox
+          scrollAcceleration={new MacOSScrollAccel()}
+          style={{
+            flexGrow: 1,
+            paddingLeft: 1,
+            paddingRight: 1,
+            paddingTop: 1,
+            paddingBottom: 1,
+            rootOptions: {
+              backgroundColor: "transparent",
+              border: false,
+            },
+            scrollbarOptions: {
+              showArrows: false,
+              trackOptions: {
+                foregroundColor: "#4a4a4a",
+                backgroundColor: "transparent",
+              },
+            },
+          }}
+          focused={false}
+        >
+          <box style={{ flexDirection: "column" }}>
           {parsedFiles.map((file, idx) => {
             const numAdditions = file.hunks.reduce(
               (count, hunk) =>
@@ -137,74 +149,136 @@ export function DiffViewer({ parsedFiles, focused = false }: AppProps) {
                 count + hunk.lines.filter((_) => _.startsWith("-")).length,
               0,
             );
-            const isNewFile = numAdditions > 0 && numRemovals === 0;
-            const isDeleted = numRemovals > 0 && numAdditions === 0;
-            const titleText = `${isNewFile ? "Created" : isDeleted ? "Deleted" : "Updated"} ${(file.newFileName || file.oldFileName || "").replace(/^[ab]\//, "")}`;
+            const titleText = formatSidebarTitle(file);
 
             return (
               <box
                 key={idx}
                 style={{
                   flexDirection: "column",
-                  marginBottom: idx < parsedFiles.length - 1 ? 1 : 0,
+                  marginBottom: idx < parsedFiles.length - 1 ? 0 : 0,
                 }}
               >
                 <box
                   style={{
                     backgroundColor:
                       idx === selectedIndex
-                        ? RGBA.fromInts(100, 100, 100, 255)
-                        : RGBA.fromInts(50, 50, 50, 255),
-                    padding: 1,
+                        ? RGBA.fromInts(62, 62, 80, 255)
+                        : RGBA.fromInts(30, 30, 36, 255),
+                    paddingLeft: 1,
+                    paddingRight: 1,
+                    paddingTop: 1,
+                    paddingBottom: 1,
                   }}
                   onMouse={(event) => {
                     if (event.type === "down") {
-                      if (selectedIndex === idx) {
-                        toggleCollapse(idx);
-                      } else {
-                        setSelectedIndex(idx);
-                      }
+                      setSelectedIndex(idx);
                     }
                   }}
                 >
                   <box style={{ flexDirection: "row" }}>
-                    <text>
-                      {collapsed[idx] ? "▶ " : "▼ "}
-                      {titleText}
-                    </text>
-                    {numAdditions > 0 && (
-                      <text fg={RGBA.fromInts(0, 200, 0, 255)}>
-                        {" "}
-                        +{numAdditions}
+                    <box
+                      style={{
+                        width: 1,
+                        backgroundColor:
+                          idx === selectedIndex
+                            ? RGBA.fromInts(150, 150, 180, 255)
+                            : RGBA.fromInts(45, 45, 55, 255),
+                      }}
+                    />
+                    <box style={{ flexDirection: "row", paddingLeft: 1 }}>
+                      <text fg={RGBA.fromInts(210, 210, 220, 255)}>
+                        {titleText}
                       </text>
-                    )}
-                    {numRemovals > 0 && (
-                      <text fg={RGBA.fromInts(200, 0, 0, 255)}>
-                        {" "}
-                        -{numRemovals}
-                      </text>
-                    )}
+                      {numAdditions > 0 && (
+                        <text fg={RGBA.fromInts(0, 200, 0, 255)}>
+                          {" "}
+                          +{numAdditions}
+                        </text>
+                      )}
+                      {numRemovals > 0 && (
+                        <text fg={RGBA.fromInts(200, 0, 0, 255)}>
+                          {" "}
+                          -{numRemovals}
+                        </text>
+                      )}
+                    </box>
                   </box>
                 </box>
-                {!collapsed[idx] && (
-                  <>
-                    <FileEditPreview
-                      hunks={file.hunks}
-                      paddingLeft={0}
-                      splitView={useSplitView}
-                      filePath={(
-                        file.newFileName ||
-                        file.oldFileName ||
-                        ""
-                      ).replace(/^[ab]\//, "")}
-                    />
-                  </>
-                )}
               </box>
             );
           })}
+          </box>
+        </scrollbox>
+      </box>
+      <box
+        style={{
+          width: 1,
+          backgroundColor: RGBA.fromInts(70, 70, 80, 255),
+        }}
+      />
+      <box
+        style={{
+          flexGrow: 1,
+          flexDirection: "column",
+          padding: 1,
+        }}
+      >
+        <box
+          style={{
+            backgroundColor: RGBA.fromInts(30, 30, 30, 255),
+            padding: 1,
+            marginBottom: 1,
+          }}
+        >
+          <box style={{ flexDirection: "row" }}>
+            <text>{selectedTitle}</text>
+            {selectedCounts.additions > 0 && (
+              <text fg={RGBA.fromInts(0, 200, 0, 255)}>
+                {" "}
+                +{selectedCounts.additions}
+              </text>
+            )}
+            {selectedCounts.removals > 0 && (
+              <text fg={RGBA.fromInts(200, 0, 0, 255)}>
+                {" "}
+                -{selectedCounts.removals}
+              </text>
+            )}
+          </box>
         </box>
-      </scrollbox>
+        <scrollbox
+          scrollAcceleration={new MacOSScrollAccel()}
+          style={{
+            flexGrow: 1,
+            rootOptions: {
+              backgroundColor: "transparent",
+              border: false,
+            },
+            scrollbarOptions: {
+              showArrows: false,
+              trackOptions: {
+                foregroundColor: "#4a4a4a",
+                backgroundColor: "transparent",
+              },
+            },
+          }}
+          focused={false}
+        >
+          {selectedFile ? (
+            <FileEditPreview
+              hunks={selectedFile.hunks}
+              paddingLeft={0}
+              splitView={useSplitView}
+              filePath={(
+                selectedFile.newFileName ||
+                selectedFile.oldFileName ||
+                ""
+              ).replace(/^[ab]\//, "")}
+            />
+          ) : null}
+        </scrollbox>
+      </box>
     </box>
   );
 }

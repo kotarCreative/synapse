@@ -1,41 +1,23 @@
 import * as React from "react";
 import { useState, useEffect } from "react";
-import { render, useKeyboard } from "@opentui/react";
-import { RGBA, type SelectOption } from "@opentui/core";
+import { createRoot, useKeyboard } from "@opentui/react";
+import { RGBA, type SelectOption, createCliRenderer } from "@opentui/core";
 import { DiffViewer } from "./diff-viewer";
 import { parsePatch } from "diff";
 import { relative, join } from "node:path";
 import { gitDiffBranchesTool } from "../tool/git-diff-branches";
 
 function Sidebar({
+  worktrees,
   selectedWorktree,
   setSelectedWorktree,
   currentFocus,
 }: {
+  worktrees: string[];
   selectedWorktree: string | null;
   setSelectedWorktree: (w: string | null) => void;
   currentFocus: "sidebar" | "main";
 }) {
-  // Get all worktrees
-  let worktrees: string[] = [];
-  try {
-    const result = Bun.spawnSync(["git", "worktree", "list"], {
-      cwd: process.cwd(),
-      stdio: ["ignore", "pipe", "ignore"],
-    });
-    if (result.success) {
-      const output = result.stdout.toString().trim();
-      const lines = output.split("\n");
-      worktrees = lines
-        .map((line) => line.trim().split(/\s+/)[0])
-        .filter((path): path is string => path !== undefined && path.length > 0)
-        .filter((w) => w !== process.cwd())
-        .map((w) => relative(process.cwd(), w));
-    }
-  } catch {
-    // Git not available or not a git repo
-  }
-
   return (
     <box
       style={{
@@ -58,7 +40,7 @@ function Sidebar({
         <select
           options={worktrees.map(
             (worktree): SelectOption => ({
-              name: worktree,
+              name: worktree === "." ? "Current" : worktree,
               value: worktree,
               description: "",
             }),
@@ -94,14 +76,16 @@ function Sidebar({
 function MainContent({
   parsedFiles,
   currentFocus,
+  width = "75%",
 }: {
   parsedFiles: any[];
   currentFocus: "sidebar" | "main";
+  width?: number | "auto" | `${number}%`;
 }) {
   return (
     <box
       style={{
-        width: "75%",
+        width,
         height: "100%",
         backgroundColor: "#1C0E1F",
       }}
@@ -147,7 +131,7 @@ function Footer({ selectedWorktree }: { selectedWorktree: string | null }) {
     >
       <text>synapse</text>
       <text fg={RGBA.fromInts(180, 180, 180, 255)}> {displayDir}</text>
-      {selectedWorktree && (
+      {selectedWorktree && selectedWorktree !== "." && (
         <box style={{ marginLeft: "auto" }}>
           <text fg={RGBA.fromInts(150, 200, 255, 255)}>{selectedWorktree}</text>
         </box>
@@ -157,11 +141,41 @@ function Footer({ selectedWorktree }: { selectedWorktree: string | null }) {
 }
 
 export function TwoColumnLayout() {
-  const [selectedWorktree, setSelectedWorktree] = useState<string | null>(null);
+  const [selectedWorktree, setSelectedWorktree] = useState<string | null>(".");
   const [parsedFiles, setParsedFiles] = useState<any[]>([]);
   const [currentFocus, setCurrentFocus] = useState<"sidebar" | "main">(
     "sidebar",
   );
+  const [worktrees, setWorktrees] = useState<string[]>([]);
+
+  useEffect(() => {
+    try {
+      const result = Bun.spawnSync(["git", "worktree", "list"], {
+        cwd: process.cwd(),
+        stdio: ["ignore", "pipe", "ignore"],
+      });
+      if (result.success) {
+        const output = result.stdout.toString().trim();
+        const lines = output.split("\n");
+        const list = lines
+          .map((line) => line.trim().split(/\s+/)[0])
+          .filter(
+            (path): path is string => path !== undefined && path.length > 0,
+          )
+          .map((w) => {
+            const rel = relative(process.cwd(), w);
+            return rel === "" ? "." : rel;
+          })
+          .filter((w) => w === "." || !w.startsWith(".."));
+        setWorktrees(list);
+        if (list.length === 1) {
+          setCurrentFocus("main");
+        }
+      }
+    } catch {
+      // Git not available or not a git repo
+    }
+  }, []);
 
   useKeyboard((key) => {
     if (key.name === "tab") {
@@ -177,20 +191,16 @@ export function TwoColumnLayout() {
       }
       const worktreePath = join(process.cwd(), selectedWorktree);
       try {
-        const branchResult = Bun.spawnSync(
-          ["git", "branch", "--show-current"],
-          {
-            cwd: worktreePath,
-            stdio: ["ignore", "pipe", "ignore"],
-          },
-        );
+        const branchResult = Bun.spawnSync(["git", "branch", "--show-current"], {
+          cwd: worktreePath,
+          stdio: ["ignore", "pipe", "ignore"],
+        });
         if (!branchResult.success) {
           throw new Error("Failed to get current branch");
         }
         const branch = branchResult.stdout.toString().trim();
         const diffResult = await gitDiffBranchesTool.run({
-          branch1: branch,
-          branch2: "dev",
+          branch1: "dev",
         });
         const parsed = parsePatch(diffResult.diff);
         setParsedFiles(parsed);
@@ -201,6 +211,8 @@ export function TwoColumnLayout() {
     };
     fetchDiff();
   }, [selectedWorktree]);
+
+  const showSidebar = worktrees.length > 1;
 
   return (
     <box
@@ -216,12 +228,19 @@ export function TwoColumnLayout() {
           flexDirection: "row",
         }}
       >
-        <Sidebar
-          selectedWorktree={selectedWorktree}
-          setSelectedWorktree={setSelectedWorktree}
+        {showSidebar && (
+          <Sidebar
+            worktrees={worktrees}
+            selectedWorktree={selectedWorktree}
+            setSelectedWorktree={setSelectedWorktree}
+            currentFocus={currentFocus}
+          />
+        )}
+        <MainContent
+          parsedFiles={parsedFiles}
           currentFocus={currentFocus}
+          width={showSidebar ? "75%" : "100%"}
         />
-        <MainContent parsedFiles={parsedFiles} currentFocus={currentFocus} />
       </box>
       <Footer selectedWorktree={selectedWorktree} />
     </box>
@@ -229,4 +248,6 @@ export function TwoColumnLayout() {
 }
 
 // Render the 2-column layout
-await render(<TwoColumnLayout />);
+const renderer = await createCliRenderer();
+const root = createRoot(renderer);
+root.render(<TwoColumnLayout />);

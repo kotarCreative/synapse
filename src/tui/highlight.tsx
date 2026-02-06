@@ -1,5 +1,5 @@
-import { RGBA } from "@opentui/core";
-import { render } from "@opentui/react";
+import { RGBA, createCliRenderer } from "@opentui/core";
+import { createRoot } from "@opentui/react";
 import * as React from "react";
 import { createHighlighter, type GrammarState, type ThemedToken } from "shiki";
 
@@ -49,7 +49,7 @@ function HighlightedCode() {
   return (
     <box style={{ flexDirection: "column", padding: 2 }}>
       {highlightedLines.map((line, lineIdx) => (
-        <text key={lineIdx} wrap={false}>
+        <text key={lineIdx} wrapMode="none">
           {line.map((token, tokenIdx) => {
             const color = token.htmlStyle?.["--shiki-dark"];
             const hexColor = color?.slice(0, 7);
@@ -67,4 +67,6 @@ function HighlightedCode() {
   );
 }
 
-await render(<HighlightedCode />);
+const renderer = await createCliRenderer();
+const root = createRoot(renderer);
+root.render(<HighlightedCode />);

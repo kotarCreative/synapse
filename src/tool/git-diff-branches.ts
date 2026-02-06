@@ -8,7 +8,7 @@ export interface GitDiffBranchesArgs {
   /** The first branch to compare */
   branch1: string;
   /** The second branch to compare */
-  branch2: string;
+  branch2?: string;
   /** Optional path to limit the diff to specific files/directories */
   path?: string;
 }
@@ -27,12 +27,14 @@ export interface GitDiffBranchesResult {
  * Tool for getting a diff between two git branches
  */
 export const gitDiffBranchesTool: Tool<GitDiffBranchesArgs, GitDiffBranchesResult> = {
-  description: "Get a diff between two git branches",
+  description: "Get a diff between two git branches or changes in a branch relative to a base",
 
   async run(args: GitDiffBranchesArgs): Promise<GitDiffBranchesResult> {
     try {
       const pathArg = args.path ? ` -- ${args.path}` : "";
-      const command = `git diff ${args.branch1}..${args.branch2}${pathArg}`;
+      const command = args.branch2 
+        ? `git diff ${args.branch1}..${args.branch2}${pathArg}`
+        : `git diff ${args.branch1}${pathArg}`;
 
       const result = await $`${{ raw: command }}`.quiet();
 
