@@ -26,3 +26,21 @@ export { fetchJiraWorkitemTool, type FetchJiraWorkitemArgs } from "./jira-workit
 export { createWorkspaceTool, type CreateWorkspaceArgs, type WorkspaceResult } from "./create-workspace.ts";
 export { removeWorkspaceTool, type RemoveWorkspaceArgs, type RemoveWorkspaceResult } from "./remove-workspace.ts";
 export { gitDiffBranchesTool, type GitDiffBranchesArgs, type GitDiffBranchesResult } from "./git-diff-branches.ts";
+
+// Export Dev Server tools
+export {
+  startDevServerTool,
+  getDevServerCommandTool,
+  hasDevServerTool,
+  stopDevServer,
+  detectProjectType,
+  detectPythonVenvManager,
+  type StartDevServerArgs,
+  type DevServerResult,
+  type HasDevServerArgs,
+  type GetDevServerCommandArgs,
+  type GetDevServerCommandResult,
+  type ProjectType,
+  type PythonVenvManager,
+} from "./dev-server.ts";
+

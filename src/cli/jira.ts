@@ -10,6 +10,22 @@ import { $ } from "bun";
 import { JiraAuth } from "../auth/jira-auth.ts";
 import { createWorkspaceTool, type WorkspaceResult } from "../tool/create-workspace.ts";
 import { fetchJiraWorkitemTool } from "../tool/jira-workitem.ts";
+import {
+  startDevServerTool,
+  hasDevServerTool,
+  getDevServerCommandTool,
+  stopDevServer,
+  detectProjectType,
+  type DevServerResult,
+  type ProjectType,
+} from "../tool/dev-server.ts";
+import { Config, type ValidatorCredentials, type ProjectAnalysis } from "../config/project-config.ts";
+import { parseProjectAnalysis } from "../utils/project-analysis.ts";
+import {
+  buildDevServerSuccessContext,
+  buildDevServerFailureContext,
+  buildValidatorContext,
+} from "../utils/fix-context.ts";
 import { cmd } from "./cmd.ts";
 import {
   styledTitleLog,
@@ -18,7 +34,8 @@ import {
   promptInput,
   formatDescription,
   withRetry,
-  colors,
+  createProgressTracker,
+  type ProgressTracker,
 } from "./utils.ts";
 
 // =============================================================================
@@ -38,16 +55,24 @@ interface FixConfig {
   maxWaitTime: number;
   /** If true, only generate plan without executing */
   dryRun: boolean;
+  /** Validator credentials for automated testing */
+  validatorCredentials?: ValidatorCredentials;
+  /** Validator login URL path */
+  validatorLoginUrl?: string;
+  /** Dev server URL (set at runtime after starting) */
+  devServerUrl?: string;
+  /** Base branch to create the fix worktree from */
+  baseBranch?: string;
 }
 
 const DEFAULT_CONFIG: FixConfig = {
   planModel: {
     providerID: "github-copilot",
-    modelID: "claude-opus-4.5",
+    modelID: "gpt-5.1-codex-mini",
   },
   fixModel: {
     providerID: "github-copilot",
-    modelID: "gpt-5.2-codex",
+    modelID: "grok-code-fast-1",
   },
   hostname: "127.0.0.1",
   port: 0, // Use 0 to let the system assign an available port
@@ -286,6 +311,18 @@ export const JiraFixWorkItemCommand = cmd({
         describe: "Generate plan only, don't execute it",
         type: "boolean",
         default: false,
+      })
+      .option("validator-email", {
+        describe: "Override validator email for testing (overrides .synapse/config.json)",
+        type: "string",
+      })
+      .option("validator-password", {
+        describe: "Override validator password for testing (overrides .synapse/config.json)",
+        type: "string",
+      })
+      .option("base-branch", {
+        describe: "Base branch to create the fix worktree from (defaults to HEAD)",
+        type: "string",
       }),
   async handler(argv) {
     const issueKey = argv.issueKey;
@@ -295,30 +332,49 @@ export const JiraFixWorkItemCommand = cmd({
     }
 
     // Build configuration from defaults and CLI options
-    const config = buildConfig(argv);
+    const config = await buildConfig(argv);
 
-    styledSection(`Fixing workitem ${issueKey}`);
+    console.log("");
+    styledTitleLog(`Fixing ${issueKey}`);
+    console.log("");
 
     // Pre-load prompt templates in parallel while we set up
     const templatePromises = Promise.all([
       Bun.file(new URL("../agent/plan-generator.md", import.meta.url)).text(),
       Bun.file(new URL("../agent/plan-executor.md", import.meta.url)).text(),
+      Bun.file(new URL("../agent/project-analyzer.md", import.meta.url)).text(),
     ]);
 
     // Set up abort controller for Ctrl+C handling
     const abortController = new AbortController();
     let server: OpencodeServer | null = null;
     let workspace: WorkspaceResult | null = null;
+    let devServer: DevServerResult | null = null;
     const originalCwd = process.cwd();
     let cleanupDone = false;
     let isSuccessfulCompletion = false;
+
+    // Create progress tracker for visual feedback
+    const progress = createProgressTracker();
 
     const cleanup = async () => {
       if (cleanupDone) return;
       cleanupDone = true;
 
-      styledLog("");
+      progress.stop();
+      console.log("");
       styledTitleLog("Cleaning up...", "info");
+
+      // Stop dev server if running
+      if (devServer) {
+        try {
+          styledLog("  Stopping dev server...");
+          await stopDevServer(devServer);
+        } catch {
+          // Ignore errors during cleanup
+        }
+        devServer = null;
+      }
 
       // Close server safely
       if (server) {
@@ -352,7 +408,8 @@ export const JiraFixWorkItemCommand = cmd({
 
     // Handle Ctrl+C
     const handleSignal = async () => {
-      styledLog("");
+      progress.stop();
+      console.log("");
       styledTitleLog("Operation cancelled by user", "warning");
       abortController.abort();
       await cleanup();
@@ -363,48 +420,73 @@ export const JiraFixWorkItemCommand = cmd({
     process.on("SIGTERM", handleSignal);
 
     try {
-      // Fetch the workitem first (with retry for transient failures)
-      styledSection(`Fetching workitem...`);
+      // =======================================================================
+      // Phase: Getting Context
+      // =======================================================================
+      progress.startSection("Getting Context");
+
+      // Fetch the workitem (with retry for transient failures)
+      progress.runItem("fetch-workitem", `Fetching workitem ${issueKey}`);
       const issue = await withRetry(
         async () => fetchJiraWorkitemTool.run({ issueKey }),
         {
           maxAttempts: 3,
           delayMs: 1000,
-          onRetry: (error, attempt, delay) => {
-            styledLog(
-              `  Retry ${attempt}/3 after ${delay}ms: ${error instanceof Error ? error.message : String(error)}`,
-              "warning"
-            );
+          onRetry: (_error, _attempt) => {
+            // Silently retry - the spinner indicates progress
           },
         }
       );
+      progress.completeItem("fetch-workitem");
 
-      styledTitleLog(`Retrieved workitem ${issueKey}`, "success");
-      styledLog("");
-
-      // Create workspace and start server
-      styledSection("Creating workspace...");
+      // Create workspace
+      progress.runItem("create-workspace", "Creating workspace");
       workspace = await createWorkspaceTool.run({
         worktreeName: issueKey.toLowerCase(),
+        baseBranch: config.baseBranch,
       });
-      styledTitleLog(`Created workspace: ${workspace.worktreeName}`, "success");
+      progress.completeItem("create-workspace");
 
       // Move into the new workspace
       process.chdir(workspace.worktreePath);
 
-      // Start server in new workspace
-      styledLog("");
-      const portMsg = config.port === 0 ? "auto-assigned port" : `port ${config.port}`;
-      styledSection(`Starting OpenCode server on ${config.hostname} (${portMsg})...`);
+      // Start OpenCode server
+      progress.runItem("start-server", "Starting OpenCode server");
 
       // Clear any server password for programmatic usage - we don't need auth for internal servers
       const originalPassword = process.env.OPENCODE_SERVER_PASSWORD;
       delete process.env.OPENCODE_SERVER_PASSWORD;
 
+      // Resolve the plugin path as a file:// URL since the opencode server
+      // treats plugin strings without the file:// protocol as npm packages
+      // and attempts to install them via `bun add`.
+      const pluginPath = new URL("../plugin.ts", import.meta.url).href;
+
       server = await createOpencodeServer({
         hostname: config.hostname,
         port: config.port,
         signal: abortController.signal,
+        config: {
+          // Register Synapse tools as agent-accessible tools via plugin
+          plugin: [pluginPath],
+          // Enable browser automation and testing MCPs
+          mcp: {
+            // Playwright MCP for browser automation (clicks, typing, screenshots)
+            // See: https://github.com/microsoft/playwright-mcp
+            playwright: {
+              type: "local",
+              command: ["npx", "@playwright/mcp@latest"],
+              enabled: true,
+            },
+            // Chrome DevTools MCP for performance testing and debugging
+            // See: https://github.com/anthropics/anthropic-quickstarts/tree/main/mcp-chrome-devtools
+            "chrome-devtools": {
+              type: "local",
+              command: ["npx", "-y", "chrome-devtools-mcp@latest"],
+              enabled: true,
+            },
+          },
+        },
       });
 
       // Restore original password after server starts
@@ -412,14 +494,14 @@ export const JiraFixWorkItemCommand = cmd({
         process.env.OPENCODE_SERVER_PASSWORD = originalPassword;
       }
 
-      styledTitleLog(`Server started at ${server.url}`, "success");
+      progress.completeItem("start-server");
 
       const client = createOpencodeClient({
         baseUrl: server.url,
       });
 
       // Get the pre-loaded templates
-      const [planPromptTemplate, fixPromptTemplate] = await templatePromises;
+      const [planPromptTemplate, fixPromptTemplate, analyzerPromptTemplate] = await templatePromises;
 
       // Extract issue information
       const summary = issue.fields.summary || "No summary available";
@@ -427,8 +509,48 @@ export const JiraFixWorkItemCommand = cmd({
       const issueType = issue.fields.issuetype?.name || "Unknown";
 
       // =======================================================================
-      // Phase 1: Generate fix plan
+      // Phase: Project Analysis
       // =======================================================================
+      progress.startSection("Analyzing Project");
+
+      progress.runItem("create-analysis-session", "Creating analysis session");
+      let projectAnalysis: ProjectAnalysis | null = null;
+
+      try {
+        const analysisResult = await runAgentSession(
+          client,
+          "Project Analysis",
+          analyzerPromptTemplate,
+          config.planModel,
+          config.maxWaitTime,
+          abortController.signal,
+          progress,
+          "create-analysis-session",
+          "analyze-project"
+        );
+
+        if (analysisResult.success && analysisResult.textOutput) {
+          projectAnalysis = parseProjectAnalysis(analysisResult.textOutput);
+        }
+
+        if (projectAnalysis) {
+          progress.completeItem("analyze-project");
+        } else {
+          progress.failItem("analyze-project");
+          styledTitleLog("Warning: Could not parse project analysis, falling back to auto-detection", "warning");
+        }
+      } catch (analysisError) {
+        progress.failItem("analyze-project");
+        const errorMessage = analysisError instanceof Error ? analysisError.message : String(analysisError);
+        styledTitleLog(`Warning: Project analysis failed: ${errorMessage}`, "warning");
+        styledLog("Falling back to auto-detection for framework and dev server configuration.");
+      }
+
+      // =======================================================================
+      // Phase: Generating Fix Plan
+      // =======================================================================
+      progress.startSection("Generating Fix Plan");
+
       const issueData = `
       Create a fix plan using the following details:
       **Details**
@@ -438,24 +560,40 @@ export const JiraFixWorkItemCommand = cmd({
       IssueType: ${issueType}
       `;
 
-      const planPrompt = planPromptTemplate + issueData;
+      const planPrompt = planPromptTemplate + issueData + (projectAnalysis ? `
+---
+## Pre-computed Project Analysis
 
-      styledSection("Generating fix plan...");
+The following project analysis has been pre-computed. Use it as-is for your plan's "## Project Analysis" section. Do NOT re-analyze the project -- include this analysis verbatim in your output.
+
+\`\`\`json
+${JSON.stringify(projectAnalysis, null, 2)}
+\`\`\`
+` : "");
+
+      progress.runItem("create-plan-session", "Creating agent session");
       const planResult = await runAgentSession(
         client,
         `Fix Plan for ${issueKey}`,
         planPrompt,
         config.planModel,
         config.maxWaitTime,
-        abortController.signal
+        abortController.signal,
+        progress,
+        "create-plan-session",
+        "generate-plan"
       );
 
       if (!planResult.success) {
+        progress.failItem("generate-plan");
         throw new Error("Failed to generate fix plan");
       }
 
       // Check for sentinel responses indicating issues
       if (planResult.textOutput?.includes("[synapse-insufficient-detail]")) {
+        progress.failItem("generate-plan");
+        progress.stop();
+        console.log("");
         styledTitleLog("Insufficient details in the Jira issue to create a fix plan", "error");
         styledLog("The issue description may need more context about the problem or expected behavior.");
         process.exit(1);
@@ -466,6 +604,9 @@ export const JiraFixWorkItemCommand = cmd({
       const fixPlanExists = await Bun.file(fixPlanPath).exists();
 
       if (!fixPlanExists) {
+        progress.failItem("generate-plan");
+        progress.stop();
+        console.log("");
         styledTitleLog("Error creating fix plan", "error");
         styledLog(`Fix plan file not found at ${fixPlanPath}`);
         styledLog(`Last Agent output: ${planResult.textOutput?.substring(0, 500) || "No output"}...`);
@@ -475,16 +616,20 @@ export const JiraFixWorkItemCommand = cmd({
       // Read and verify the file has content (not just created empty)
       const fixPlanContent = await Bun.file(fixPlanPath).text();
       if (!fixPlanContent || fixPlanContent.trim().length === 0) {
+        progress.failItem("generate-plan");
+        progress.stop();
+        console.log("");
         styledTitleLog("Error: Fix plan file is empty", "error");
         styledLog(`Last Agent output: ${planResult.textOutput?.substring(0, 500) || "No output"}...`);
         process.exit(1);
       }
 
-      styledTitleLog("Fix plan created!", "success");
-      styledLog("");
+      progress.completeItem("generate-plan");
 
       // Handle dry-run mode
       if (config.dryRun) {
+        progress.stop();
+        console.log("");
         styledSection("Dry run mode - plan generated but not executed");
         styledLog("");
         styledLog("Generated fix plan:");
@@ -497,12 +642,70 @@ export const JiraFixWorkItemCommand = cmd({
       }
 
       // =======================================================================
-      // Phase 2: Execute fix plan
+      // Phase: Executing Fix Plan
       // =======================================================================
+      progress.startSection("Executing Fix Plan");
+
+      // Start dev server if the project has one configured
+      let devServerContext = "";
+      // Use analysis data for project type if available, otherwise fall back to auto-detection
+      const projectType: ProjectType = projectAnalysis?.framework.runtime as ProjectType || await detectProjectType(workspace.worktreePath);
+      const hasDevServer = await hasDevServerTool.run({ projectPath: workspace.worktreePath });
+      if (hasDevServer) {
+        progress.runItem("start-dev-server", "Starting dev server");
+        try {
+          // Use analysis data to configure the dev server if available
+          const devServerOverrides: Record<string, string | number> = {};
+          if (projectAnalysis?.devServer) {
+            if (projectAnalysis.devServer.command) devServerOverrides.command = projectAnalysis.devServer.command;
+            if (projectAnalysis.devServer.port) devServerOverrides.port = projectAnalysis.devServer.port;
+          }
+
+          devServer = await startDevServerTool.run({
+            projectPath: workspace.worktreePath,
+            ...devServerOverrides,
+          });
+          progress.completeItem("start-dev-server");
+
+          devServerContext = buildDevServerSuccessContext({
+            devServer,
+            projectAnalysis,
+            projectType,
+          });
+        } catch (devServerError) {
+          progress.failItem("start-dev-server");
+          const errorMessage = devServerError instanceof Error ? devServerError.message : String(devServerError);
+          styledTitleLog(`Warning: Could not start dev server: ${errorMessage}`, "warning");
+
+          // Get suggested config for the agent to try starting the server itself
+          const serverConfig = await getDevServerCommandTool.run({ projectPath: workspace.worktreePath });
+
+          devServerContext = buildDevServerFailureContext({
+            errorMessage,
+            projectAnalysis,
+            projectType,
+            suggestedCommand: projectAnalysis?.devServer.command || serverConfig?.command,
+            suggestedPort: projectAnalysis?.devServer.port || serverConfig?.config.port,
+          });
+        }
+      }
+
+      // Build validator credentials context if available
+      let validatorCtx = "";
+      if (config.validatorCredentials) {
+        validatorCtx = buildValidatorContext({
+          credentials: config.validatorCredentials,
+          projectAnalysis,
+          projectType,
+          loginUrl: config.validatorLoginUrl,
+        });
+      }
+
       // Pass the fix plan content directly to the executor
       // This avoids race conditions with the agent trying to find the file
       const fixPrompt = `${fixPromptTemplate}
-
+${devServerContext}
+${validatorCtx}
 ---
 ## Fix Plan Content
 
@@ -511,22 +714,64 @@ The fix plan is provided below. Execute this plan step by step:
 ${fixPlanContent}
 `;
 
-      styledSection("Executing fix plan...");
+      progress.runItem("create-fix-session", "Creating agent session");
       const fixResult = await runAgentSession(
         client,
         `Fix Execution for ${issueKey}`,
         fixPrompt,
         config.fixModel,
         config.maxWaitTime,
-        abortController.signal
+        abortController.signal,
+        progress,
+        "create-fix-session",
+        "execute-plan"
       );
 
       if (!fixResult.success) {
+        progress.failItem("execute-plan");
         throw new Error("Failed to execute fix plan");
       }
 
+      // Check for validation sentinel responses
+      if (fixResult.textOutput?.includes("[synapse-validation-failed]")) {
+        progress.failItem("execute-plan");
+        progress.stop();
+        console.log("");
+        styledTitleLog("Validation failed after multiple retry attempts", "error");
+        if (fixResult.textOutput) {
+          styledLog(fixResult.textOutput);
+        }
+        process.exit(1);
+      }
+
+      if (fixResult.textOutput?.includes("[synapse-validation-inconclusive]")) {
+        progress.completeItem("execute-plan");
+        progress.stop();
+        console.log("");
+        styledTitleLog("Fix applied but validation could not be confirmed", "warning");
+        styledLog("");
+        styledLog("The code changes have been made and committed, but the validator");
+        styledLog("could not access the dev server to confirm the fix works.");
+        styledLog("");
+        styledLog("Manual testing is required to verify the fix.");
+        if (fixResult.textOutput) {
+          styledLog("");
+          styledLog(fixResult.textOutput);
+        }
+        // Still mark as successful since code was applied, but user knows manual testing is needed
+        isSuccessfulCompletion = true;
+        return;
+      }
+
+      progress.completeItem("execute-plan");
+      progress.stop();
+
+      console.log("");
+      styledTitleLog("Fix completed successfully!", "success");
+      if (fixResult.textOutput) {
+        styledLog(fixResult.textOutput);
+      }
       isSuccessfulCompletion = true;
-      styledSection("Fix executed!", [fixResult.textOutput || "Complete"]);
     } catch (error) {
       if (abortController.signal.aborted) {
         // Already handled by signal handler
@@ -564,14 +809,17 @@ ${fixPlanContent}
 /**
  * Build configuration from CLI arguments and defaults
  */
-function buildConfig(argv: {
+async function buildConfig(argv: {
   planModel?: string;
   fixModel?: string;
   port?: number;
   timeout?: number;
   dryRun?: boolean;
-}): FixConfig {
-  const config = { ...DEFAULT_CONFIG };
+  validatorEmail?: string;
+  validatorPassword?: string;
+  baseBranch?: string;
+}): Promise<FixConfig> {
+  const config: FixConfig = { ...DEFAULT_CONFIG };
 
   if (argv.planModel) {
     const [providerID, modelID] = argv.planModel.split("/");
@@ -599,6 +847,32 @@ function buildConfig(argv: {
     config.dryRun = argv.dryRun;
   }
 
+  // Load validator credentials - CLI args take precedence over config (project > global)
+  if (argv.validatorEmail && argv.validatorPassword) {
+    config.validatorCredentials = {
+      email: argv.validatorEmail,
+      password: argv.validatorPassword,
+    };
+  } else {
+    // Try to load from merged config (project > global)
+    const validatorCredentials = await Config.getValidatorCredentials();
+    if (validatorCredentials) {
+      config.validatorCredentials = validatorCredentials;
+    }
+  }
+
+  // Always load the login URL from config if not already set
+  // (needed even when credentials come from CLI args)
+  const validatorLoginUrl = await Config.getValidatorLoginUrl();
+  if (validatorLoginUrl) {
+    config.validatorLoginUrl = validatorLoginUrl;
+  }
+
+  // Set base branch if provided
+  if (argv.baseBranch) {
+    config.baseBranch = argv.baseBranch;
+  }
+
   return config;
 }
 
@@ -611,28 +885,42 @@ async function runAgentSession(
   prompt: string,
   model: { providerID: string; modelID: string },
   maxWaitTime: number,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  progress?: ProgressTracker,
+  sessionItemId?: string,
+  workItemId?: string
 ): Promise<SessionResult> {
   // Create a new session (with retry for transient failures)
-  styledSection("Creating session...");
-  const sessionResponse = await withRetry(
-    async () => client.session.create({ body: { title } }),
+  // Note: The SDK defaults to ThrowOnError=false, returning { data, error }
+  // instead of throwing on HTTP errors. We must check for errors inside the
+  // retry callback so that transient HTTP failures (e.g. 400/500) are retried.
+  const session = await withRetry(
+    async () => {
+      const result = await client.session.create({ body: { title } });
+      if (result.data) {
+        return result.data;
+      }
+      const errorDetail = result.error
+        ? JSON.stringify(result.error)
+        : "unknown error";
+      throw new Error(`Failed to create session: ${errorDetail}`);
+    },
     {
       maxAttempts: 3,
       delayMs: 500,
-      onRetry: (_error, attempt) => {
-        styledLog(`  Retrying session creation (${attempt}/3)...`, "warning");
+      onRetry: (_error, _attempt) => {
+        // Silent retry - spinner shows activity
       },
     }
   );
 
-  const session = sessionResponse.data;
-  if (!session) {
-    throw new Error("Failed to create session");
+  // Complete session creation item and start work item
+  if (progress && sessionItemId) {
+    progress.completeItem(sessionItemId);
   }
-
-  styledTitleLog(`Session Created: ${session.id}`, "success");
-  styledLog("");
+  if (progress && workItemId) {
+    progress.runItem(workItemId, "Agent working...");
+  }
 
   // Track any errors from the prompt
   let promptError: Error | null = null;
@@ -651,7 +939,7 @@ async function runAgentSession(
   });
 
   // Wait for the agent to complete (via SSE or polling)
-  await waitForSessionCompletion(client, session.id, maxWaitTime, signal);
+  await waitForSessionCompletion(client, session.id, maxWaitTime, signal, progress, workItemId);
 
   // Check if prompt had an error that wasn't caught via completion detection
   if (promptError) {
@@ -702,37 +990,19 @@ async function waitForSessionCompletion(
   client: OpencodeClient,
   sessionId: string,
   maxWaitTime: number,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  _progress?: ProgressTracker,
+  _workItemId?: string
 ): Promise<void> {
   const maxWaitTimeMs = maxWaitTime * 1000;
-  const startTime = Date.now();
-  let lastProgressLineLength = 0;
 
   return new Promise<void>((resolve, reject) => {
     let pollIntervalId: ReturnType<typeof setInterval> | null = null;
-    let progressIntervalId: ReturnType<typeof setInterval> | null = null;
     let timeoutId: ReturnType<typeof setTimeout> | null = null;
     let completed = false;
 
-     const clearProgressLine = () => {
-       if (lastProgressLineLength === 0) return;
-       process.stdout.write(`\r${" ".repeat(lastProgressLineLength)}\r`);
-       lastProgressLineLength = 0;
-     };
-
-     const writeProgressLine = (message: string) => {
-       const line = `${colors.primary}│${colors.reset} ${message}`;
-       const clear =
-         lastProgressLineLength > line.length
-           ? " ".repeat(lastProgressLineLength - line.length)
-           : "";
-       process.stdout.write(`\r${line}${clear}`);
-       lastProgressLineLength = line.length;
-     };
-
     const cleanup = () => {
       if (pollIntervalId) clearInterval(pollIntervalId);
-      if (progressIntervalId) clearInterval(progressIntervalId);
       if (timeoutId) clearTimeout(timeoutId);
     };
 
@@ -740,7 +1010,6 @@ async function waitForSessionCompletion(
       if (completed) return;
       completed = true;
       cleanup();
-      clearProgressLine();
       if (error) reject(error);
       else resolve();
     };
@@ -760,25 +1029,6 @@ async function waitForSessionCompletion(
     timeoutId = setTimeout(() => {
       complete(new Error(`Agent response timeout after ${maxWaitTime} seconds`));
     }, maxWaitTimeMs);
-
-    // Set up progress indicator
-    const progressFrames = ["[ ]", "[=]", "[#]", "[=]"];
-    let progressFrameIndex = 0;
-
-    const renderProgress = () => {
-      if (completed) return;
-      const elapsed = Date.now() - startTime;
-      const elapsedMinutes = Math.floor(elapsed / 60000);
-      const elapsedSeconds = Math.floor((elapsed % 60000) / 1000);
-      const frame = progressFrames[progressFrameIndex];
-      writeProgressLine(
-        `${frame} Still working... (${elapsedMinutes}m ${elapsedSeconds}s elapsed)`
-      );
-      progressFrameIndex = (progressFrameIndex + 1) % progressFrames.length;
-    };
-
-    renderProgress();
-    progressIntervalId = setInterval(renderProgress, 120);
 
     // Polling function (used as fallback or primary method)
     const poll = async () => {
@@ -855,8 +1105,6 @@ async function waitForSessionCompletion(
           onSseError: () => {
             // SSE failed - fall back to polling
             if (!completed) {
-              clearProgressLine();
-              styledLog("  SSE connection lost, using polling...", "warning");
               startPolling();
             }
           },
@@ -922,3 +1170,5 @@ function extractLastTextOutput(
 
   return lastTextPart?.text ?? null;
 }
+
+

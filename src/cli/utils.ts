@@ -1,4 +1,240 @@
 // =============================================================================
+// Progress Tracker
+// =============================================================================
+
+const spinnerFrames = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
+
+export interface ProgressItem {
+  id: string;
+  label: string;
+  status: "pending" | "running" | "completed" | "failed";
+  indent?: number;
+}
+
+export interface ProgressSection {
+  title: string;
+  items: ProgressItem[];
+}
+
+/**
+ * Progress tracker for showing animated loading states with sections and sub-items
+ */
+export class ProgressTracker {
+  private sections: ProgressSection[] = [];
+  private currentSectionIndex = -1;
+  private spinnerIndex = 0;
+  private intervalId: ReturnType<typeof setInterval> | null = null;
+  private renderedLineCount = 0;
+
+  /**
+   * Start a new section with a header
+   */
+  startSection(title: string): void {
+    // Complete any items still running in previous section
+    if (this.currentSectionIndex >= 0) {
+      const prevSection = this.sections[this.currentSectionIndex];
+      if (prevSection) {
+        for (const item of prevSection.items) {
+          if (item.status === "running") {
+            item.status = "completed";
+          }
+        }
+      }
+    }
+
+    this.sections.push({ title, items: [] });
+    this.currentSectionIndex = this.sections.length - 1;
+    // Don't render here - wait until items are added
+  }
+
+  /**
+   * Add an item to the current section (does not render)
+   */
+  private addItemInternal(id: string, label: string, indent = 0): void {
+    if (this.currentSectionIndex < 0) {
+      this.startSection("Progress");
+    }
+    const section = this.sections[this.currentSectionIndex];
+    if (section) {
+      section.items.push({ id, label, status: "pending", indent });
+    }
+  }
+
+  /**
+   * Add an item to the current section
+   */
+  addItem(id: string, label: string, indent = 0): void {
+    this.addItemInternal(id, label, indent);
+    this.render();
+  }
+
+  /**
+   * Start an item (shows spinner)
+   */
+  startItem(id: string): void {
+    const item = this.findItem(id);
+    if (item) {
+      item.status = "running";
+      this.startSpinner();
+      this.render();
+    }
+  }
+
+  /**
+   * Complete an item (shows checkmark)
+   */
+  completeItem(id: string): void {
+    const item = this.findItem(id);
+    if (item) {
+      item.status = "completed";
+      this.render();
+      this.checkStopSpinner();
+    }
+  }
+
+  /**
+   * Fail an item (shows X)
+   */
+  failItem(id: string): void {
+    const item = this.findItem(id);
+    if (item) {
+      item.status = "failed";
+      this.render();
+      this.checkStopSpinner();
+    }
+  }
+
+  /**
+   * Add and immediately start an item (renders only once)
+   */
+  runItem(id: string, label: string, indent = 0): void {
+    this.addItemInternal(id, label, indent);
+    const item = this.findItem(id);
+    if (item) {
+      item.status = "running";
+      this.startSpinner();
+    }
+    this.render();
+  }
+
+  /**
+   * Stop the progress tracker
+   */
+  stop(): void {
+    if (this.intervalId) {
+      clearInterval(this.intervalId);
+      this.intervalId = null;
+    }
+    // Final render to show completed state
+    this.render();
+  }
+
+  private findItem(id: string): ProgressItem | undefined {
+    for (const section of this.sections) {
+      const item = section.items.find((i) => i.id === id);
+      if (item) return item;
+    }
+    return undefined;
+  }
+
+  private hasRunningItems(): boolean {
+    for (const section of this.sections) {
+      if (section.items.some((i) => i.status === "running")) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private startSpinner(): void {
+    if (this.intervalId) return;
+    this.intervalId = setInterval(() => {
+      this.spinnerIndex = (this.spinnerIndex + 1) % spinnerFrames.length;
+      this.render();
+    }, 80);
+  }
+
+  private checkStopSpinner(): void {
+    if (!this.hasRunningItems() && this.intervalId) {
+      clearInterval(this.intervalId);
+      this.intervalId = null;
+    }
+  }
+
+  private render(): void {
+    // Clear previously rendered lines by moving cursor up and clearing to end of screen
+    if (this.renderedLineCount > 0) {
+      // Move cursor up by the number of lines we previously rendered
+      process.stdout.write(`\x1b[${this.renderedLineCount}A`);
+      // Clear from cursor to end of screen
+      process.stdout.write("\x1b[J");
+    }
+
+    const lines: string[] = [];
+    const spinner = spinnerFrames[this.spinnerIndex];
+
+    for (let sectionIdx = 0; sectionIdx < this.sections.length; sectionIdx++) {
+      const section = this.sections[sectionIdx]!;
+      
+      // Add blank line between sections (not before first)
+      if (sectionIdx > 0) {
+        lines.push("");
+      }
+      
+      // Section header
+      lines.push(`${colors.primary}◆${colors.reset} ${section.title}`);
+
+      // Section items
+      for (const item of section.items) {
+        const indentStr = "  ".repeat(1 + (item.indent || 0));
+        let statusIcon: string;
+        let statusColor: string;
+
+        switch (item.status) {
+          case "pending":
+            statusIcon = "○";
+            statusColor = colors.info;
+            break;
+          case "running":
+            statusIcon = spinner || "⠋";
+            statusColor = colors.info;
+            break;
+          case "completed":
+            statusIcon = "✓";
+            statusColor = colors.success;
+            break;
+          case "failed":
+            statusIcon = "✗";
+            statusColor = colors.error;
+            break;
+        }
+
+        lines.push(`${colors.primary}│${colors.reset}${indentStr}${statusColor}${statusIcon}${colors.reset} ${item.label}`);
+      }
+    }
+
+    // Add empty line at end for visual spacing
+    if (lines.length > 0) {
+      lines.push(`${colors.primary}│${colors.reset}`);
+    }
+
+    // Write all lines
+    for (const line of lines) {
+      process.stdout.write(line + "\n");
+    }
+
+    this.renderedLineCount = lines.length;
+  }
+}
+
+/**
+ * Create a new progress tracker instance
+ */
+export function createProgressTracker(): ProgressTracker {
+  return new ProgressTracker();
+}
+
+// =============================================================================
 // Retry Utility
 // =============================================================================
 

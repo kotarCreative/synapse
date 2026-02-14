@@ -16,6 +16,12 @@
     "verbatimModuleSyntax": true,
     "noEmit": true,
 
+    // Path mappings for packages in .opencode/node_modules
+    "paths": {
+      "@opencode-ai/plugin": ["./.opencode/node_modules/@opencode-ai/plugin/dist/index.d.ts"],
+      "@opencode-ai/plugin/*": ["./.opencode/node_modules/@opencode-ai/plugin/dist/*"]
+    },
+
     // Best practices
     "strict": true,
     "skipLibCheck": true,

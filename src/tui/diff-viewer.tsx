@@ -16,16 +16,25 @@ interface AppProps {
     hunks: any[];
   }>;
   focused?: boolean;
+  onRevertFile?: (filePath: string) => void;
 }
 
-export function DiffViewer({ parsedFiles, focused = false }: AppProps) {
-  const { width: initialWidth } = useTerminalDimensions();
+export function DiffViewer({
+  parsedFiles,
+  focused = false,
+  onRevertFile,
+}: AppProps) {
+  const { width: initialWidth, height: initialHeight } = useTerminalDimensions();
   const [width, setWidth] = React.useState(initialWidth);
+  const [height, setHeight] = React.useState(initialHeight);
   const [selectedIndex, setSelectedIndex] = React.useState(0);
+  const diffScrollRef = React.useRef<ScrollBoxRenderable>(null);
+  const sidebarScrollRef = React.useRef<ScrollBoxRenderable>(null);
 
   useOnResize(
-    React.useCallback((newWidth: number) => {
+    React.useCallback((newWidth: number, newHeight: number) => {
       setWidth(newWidth);
+      setHeight(newHeight);
     }, []),
   );
   const useSplitView = width >= 100;
@@ -37,17 +46,51 @@ export function DiffViewer({ parsedFiles, focused = false }: AppProps) {
       renderer.console.toggle();
     }
     if (focused) {
-      if (key.name === "up") {
+      const keyName = (key.name || "").toLowerCase();
+      if (keyName === "x" && key.ctrl) {
+        const filePath = (
+          selectedFile?.newFileName ||
+          selectedFile?.oldFileName ||
+          ""
+        ).replace(/^[ab]\//, "");
+        if (filePath) {
+          onRevertFile?.(filePath);
+        }
+        return;
+      }
+      if (keyName === "up" || keyName === "k") {
         setSelectedIndex((prev) =>
           prev > 0 ? prev - 1 : parsedFiles.length - 1,
         );
-      } else if (key.name === "down") {
+      } else if (keyName === "down" || keyName === "j") {
         setSelectedIndex((prev) =>
           prev < parsedFiles.length - 1 ? prev + 1 : 0,
         );
+      } else if (keyName === "home" || keyName === "g") {
+        setSelectedIndex(0);
+        diffScrollRef.current?.scrollTo(0);
+        sidebarScrollRef.current?.scrollTo(0);
+      } else if (keyName === "end" || (keyName === "g" && key.shift)) {
+        setSelectedIndex(parsedFiles.length - 1);
+      } else if (keyName === "pageup" || (keyName === "u" && key.ctrl)) {
+        const halfPage = Math.max(3, Math.floor((height - 6) / 2));
+        diffScrollRef.current?.scrollBy(-halfPage);
+      } else if (keyName === "pagedown" || (keyName === "d" && key.ctrl)) {
+        const halfPage = Math.max(3, Math.floor((height - 6) / 2));
+        diffScrollRef.current?.scrollBy(halfPage);
+      } else if (keyName === "f" && key.ctrl) {
+        const fullPage = Math.max(6, height - 6);
+        diffScrollRef.current?.scrollBy(fullPage);
+      } else if (keyName === "b" && key.ctrl) {
+        const fullPage = Math.max(6, height - 6);
+        diffScrollRef.current?.scrollBy(-fullPage);
       }
     }
   });
+
+  React.useEffect(() => {
+    diffScrollRef.current?.scrollTo(0);
+  }, [selectedIndex]);
 
   const selectedFile = parsedFiles[selectedIndex];
   const selectedCounts = React.useMemo(() => {
@@ -74,6 +117,14 @@ export function DiffViewer({ parsedFiles, focused = false }: AppProps) {
     const titleText = `${isNewFile ? "Created" : isDeleted ? "Deleted" : "Updated"} ${(selectedFile.newFileName || selectedFile.oldFileName || "").replace(/^[ab]\//, "")}`;
     return titleText.trim();
   }, [selectedFile, selectedCounts]);
+
+  const selectedFilePath = React.useMemo(() => {
+    if (!selectedFile) return "";
+    return (selectedFile.newFileName || selectedFile.oldFileName || "").replace(
+      /^[ab]\//,
+      "",
+    );
+  }, [selectedFile]);
 
   const formatSidebarTitle = (file: AppProps["parsedFiles"][number]) => {
     const primaryPath = file.newFileName || file.oldFileName || "";
@@ -116,6 +167,7 @@ export function DiffViewer({ parsedFiles, focused = false }: AppProps) {
           </text>
         </box>
         <scrollbox
+          ref={sidebarScrollRef}
           scrollAcceleration={new MacOSScrollAccel()}
           style={{
             flexGrow: 1,
@@ -245,9 +297,34 @@ export function DiffViewer({ parsedFiles, focused = false }: AppProps) {
                 -{selectedCounts.removals}
               </text>
             )}
+            <box style={{ marginLeft: "auto" }}>
+              <box
+                style={{
+                  paddingLeft: 1,
+                  paddingRight: 1,
+                  paddingTop: 0,
+                  paddingBottom: 0,
+                  alignItems: "center",
+                  backgroundColor: RGBA.fromInts(64, 40, 48, 255),
+                }}
+                onMouse={(event) => {
+                  if (
+                    (event.type === "down" || event.type === "up") &&
+                    selectedFilePath
+                  ) {
+                    onRevertFile?.(selectedFilePath);
+                  }
+                }}
+              >
+                <text fg={RGBA.fromInts(240, 200, 200, 255)}>
+                  Revert
+                </text>
+              </box>
+            </box>
           </box>
         </box>
         <scrollbox
+          ref={diffScrollRef}
           scrollAcceleration={new MacOSScrollAccel()}
           style={{
             flexGrow: 1,
@@ -270,11 +347,7 @@ export function DiffViewer({ parsedFiles, focused = false }: AppProps) {
               hunks={selectedFile.hunks}
               paddingLeft={0}
               splitView={useSplitView}
-              filePath={(
-                selectedFile.newFileName ||
-                selectedFile.oldFileName ||
-                ""
-              ).replace(/^[ab]\//, "")}
+              filePath={selectedFilePath}
             />
           ) : null}
         </scrollbox>

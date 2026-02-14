@@ -76,10 +76,12 @@ function Sidebar({
 function MainContent({
   parsedFiles,
   currentFocus,
+  onRevertFile,
   width = "75%",
 }: {
   parsedFiles: any[];
   currentFocus: "sidebar" | "main";
+  onRevertFile?: (filePath: string) => void;
   width?: number | "auto" | `${number}%`;
 }) {
   return (
@@ -94,6 +96,7 @@ function MainContent({
         <DiffViewer
           focused={currentFocus === "main"}
           parsedFiles={parsedFiles}
+          onRevertFile={onRevertFile}
         />
       ) : (
         <box
@@ -147,6 +150,7 @@ export function TwoColumnLayout() {
     "sidebar",
   );
   const [worktrees, setWorktrees] = useState<string[]>([]);
+  const [refreshToken, setRefreshToken] = useState(0);
 
   useEffect(() => {
     try {
@@ -179,7 +183,7 @@ export function TwoColumnLayout() {
 
   useKeyboard((key) => {
     if (key.name === "tab") {
-      setCurrentFocus(currentFocus === "sidebar" ? "main" : "sidebar");
+      setCurrentFocus((prev) => (prev === "sidebar" ? "main" : "sidebar"));
     }
   });
 
@@ -201,6 +205,7 @@ export function TwoColumnLayout() {
         const branch = branchResult.stdout.toString().trim();
         const diffResult = await gitDiffBranchesTool.run({
           branch1: "dev",
+          branch2: branch,
         });
         const parsed = parsePatch(diffResult.diff);
         setParsedFiles(parsed);
@@ -210,7 +215,19 @@ export function TwoColumnLayout() {
       }
     };
     fetchDiff();
-  }, [selectedWorktree]);
+  }, [selectedWorktree, refreshToken]);
+
+  const handleRevertFile = async (filePath: string) => {
+    const worktreePath = selectedWorktree
+      ? join(process.cwd(), selectedWorktree)
+      : process.cwd();
+    try {
+      await Bun.$`git restore -- ${filePath}`.cwd(worktreePath);
+      setRefreshToken((prev) => prev + 1);
+    } catch (error) {
+      console.error(`Failed to revert ${filePath}:`, error);
+    }
+  };
 
   const showSidebar = worktrees.length > 1;
 
@@ -240,6 +257,7 @@ export function TwoColumnLayout() {
           parsedFiles={parsedFiles}
           currentFocus={currentFocus}
           width={showSidebar ? "75%" : "100%"}
+          onRevertFile={handleRevertFile}
         />
       </box>
       <Footer selectedWorktree={selectedWorktree} />
